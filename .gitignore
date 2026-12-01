@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .kubeconfig
 .last_training_run_id
+.pipeline_id
+.training_run_id

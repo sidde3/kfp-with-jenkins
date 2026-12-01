@@ -189,11 +189,14 @@ phase_deploy() {
   echo "=== PHASE 7: apply KServe ServingRuntime + InferenceService ==="
   # enablePVC window: patch the KServe config, then apply immediately (the
   # operator reverts the CM later; the ISVC is validated in this window).
+  # ConfigMap data values must be STRINGS: re-encode the modified JSON with tojson
+  # (splicing it in as a JSON object makes the API reject the patch).
   local patch
   patch=$(oc get cm inferenceservice-config -n redhat-ods-applications \
-      -o jsonpath='{.data.storageInitializer}' | jq -c '. + {enablePVC: true}')
+      -o jsonpath='{.data.storageInitializer}' \
+    | jq -c '{data: {storageInitializer: (. + {enablePVC: true} | tojson)}}')
   oc patch cm inferenceservice-config -n redhat-ods-applications \
-      --type=merge -p "{\"data\":{\"storageInitializer\":$patch}}" >/dev/null
+      --type=merge -p "$patch" >/dev/null
   oc apply -n "$NS" -f "$MD/kserve-rawdeployment-my-onnx-model.yaml" >/dev/null
 
   echo "waiting for InferenceService Ready..."

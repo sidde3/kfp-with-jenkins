@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pvc-verify
+  namespace: proj-onnx-model
+spec:
+  serviceAccountName: pipeline-runner-dspa
+  restartPolicy: Never
+  containers:
+  - name: check
+    image: registry.redhat.io/rhoai/odh-pipeline-runtime-datascience-cpu-py312-rhel9:v3.5.4-1795069771
+    command: ["sh", "-c", "ls -laR /mnt/models/my-onnx-model; echo ---; cat /mnt/models/my-onnx-model/validation-report.json"]
+    volumeMounts:
+    - name: v
+      mountPath: /mnt/models
+    resources:
+      limits: {cpu: 200m, memory: 256Mi}
+  volumes:
+  - name: v
+    persistentVolumeClaim:
+      claimName: onnx-model-storage

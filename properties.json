@@ -1,0 +1,34 @@
+{
+  "modelName": "iris-randomforest",
+  "training": {
+    "s3_bucket": "ocp-k86cz-proj-onnx-model-notebook-436523202353",
+    "s3_prefix": "datasets/iris/iris.csv",
+    "n_estimators": 100,
+    "max_depth": 0,
+    "min_samples_split": 2,
+    "min_samples_leaf": 1,
+    "random_state": 42,
+    "train_share": 0.7,
+    "validation_share": 0.15,
+    "random_seed": 42,
+    "mlflow_experiment_name": "iris-kfp-training",
+    "mlflow_evaluation_experiment_name": "iris-kfp-evaluation",
+    "registered_model_name": "iris-randomforest",
+    "min_accuracy": 0.85,
+    "min_f1_macro": 0.85,
+    "agreement_threshold": 0.95,
+    "pip_index_url": "",
+    "pip_trusted_host": ""
+  },
+  "deployment": {
+    "model_name": "my-onnx-model",
+    "model_version": "4",
+    "registered_model_name": "iris-randomforest",
+    "onnx_artifact_subpath": "onnx/model-ov.onnx",
+    "pvc_name": "iris-onnx-model",
+    "pvc_size": "2Gi",
+    "storage_class": "gp3-csi",
+    "version_dir": "1",
+    "isvc_name": "my-onnx-model"
+  }
+}

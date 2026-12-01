@@ -1,7 +1,7 @@
 // End-to-end MLOps pipeline: train (KFP) -> register (MLflow) -> stage model on PVC -> deploy (KServe) -> smoke test.
 // Each stage runs one phase of run_all.sh (same logic as running it by hand).
 //
-// Requires a Jenkins credential (Secret text) with id 'ocp-token' holding an OpenShift token
+// Requires a Jenkins credential (Secret text) with id 'jenkins-ocp-token' holding an OpenShift token
 // that can use KFP (ds-pipeline-dspa route), MLflow, and edit the target namespace.
 pipeline {
   agent any
@@ -34,7 +34,7 @@ pipeline {
 
     stage('Login') {
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh '''
             oc login --token="$TOKEN" --server="${OCP_SERVER}" \
               --certificate-authority=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt >/dev/null
@@ -48,7 +48,7 @@ pipeline {
     stage('Train model (KFP)') {            // phases 1-3: upload, run, poll
       when { expression { params.RUN_TRAINING } }
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh './run_all.sh 1'
         }
       }
@@ -57,7 +57,7 @@ pipeline {
     stage('Record model version') {         // phase 4: MLflow registry version -> properties.json
       when { expression { params.RUN_TRAINING } }
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh './run_all.sh 4'
         }
         sh 'echo "deploying model_version=$(jq -r .deployment.model_version properties.json)"'
@@ -66,7 +66,7 @@ pipeline {
 
     stage('Create PVC') {                   // phase 5
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh './run_all.sh 5'
         }
       }
@@ -74,7 +74,7 @@ pipeline {
 
     stage('Stage model on PVC') {           // phase 6: download pipeline
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh './run_all.sh 6'
         }
       }
@@ -82,7 +82,7 @@ pipeline {
 
     stage('Deploy InferenceService') {      // phase 7: KServe
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh './run_all.sh 7'
         }
       }
@@ -90,7 +90,7 @@ pipeline {
 
     stage('Smoke test') {                   // phase 8
       steps {
-        withCredentials([string(credentialsId: 'ocp-token', variable: 'TOKEN')]) {
+        withCredentials([string(credentialsId: 'jenkins-ocp-token', variable: 'TOKEN')]) {
           sh './run_all.sh 8'
         }
       }

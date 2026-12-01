@@ -113,13 +113,24 @@ phase_record_version() {
   model_name=$(jq_get '.modelName')
   run_id=$(cat "$ROOT/.last_training_run_id")
 
-  # model_version == the registry version whose run_id matches THIS training run
-  version=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+  # The MLflow run_id on a model version is an MLflow id, NOT the KFP run id, so they
+  # can never match. Instead: take the newest registered version created at/after the
+  # moment THIS KFP training run started.
+  local started_ms
+  started_ms=$(api_get "/runs/$run_id" | jq -r '
+      (.created_at // empty) | sub("\\.[0-9]+"; "") | fromdateiso8601 * 1000')
+  if [[ -z "$started_ms" ]]; then
+    echo "ERROR: could not read start time of KFP run $run_id"; return 1
+  fi
+  version=$(curl -sk -G -H "Authorization: Bearer $TOKEN" \
       -H "X-MLFLOW-WORKSPACE: $NS" \
-      "$MLFLOW_URI/api/2.0/mlflow/registered-models/get-latest-versions?name=${model_name}" \
-    | jq -r '[.model_versions[] | select(.run_id=="'"$run_id"'")][0].version')
-  if [[ -z "$version" || "$version" == "null" ]]; then
-    echo "ERROR: no registered version found for run $run_id"; return 1
+      --data-urlencode "filter=name='${model_name}'" --data-urlencode "max_results=200" \
+      "$MLFLOW_URI/api/2.0/mlflow/model-versions/search" \
+    | jq -r --argjson t "$started_ms" '
+        [.model_versions[]? | select((.creation_timestamp|tonumber) >= $t)
+         | .version | tonumber] | max // empty')
+  if [[ -z "$version" ]]; then
+    echo "ERROR: no version of '$model_name' registered since run $run_id started"; return 1
   fi
   echo "registered version for run $run_id: $version"
 

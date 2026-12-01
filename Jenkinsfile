@@ -7,7 +7,6 @@ pipeline {
   agent any
 
   parameters {
-    string(name: 'NAMESPACE',   defaultValue: 'proj-onnx-model', description: 'Data science project namespace')
     booleanParam(name: 'RUN_TRAINING', defaultValue: true,
                  description: 'Untick to skip training and redeploy the model_version already in properties.json')
   }
@@ -15,11 +14,10 @@ pipeline {
   options {
     timeout(time: 90, unit: 'MINUTES')
     disableConcurrentBuilds()          // one workflow at a time: it mutates properties.json and a RWO PVC
-    timestamps()
   }
 
   environment {
-    NS         = "${params.NAMESPACE}"
+    NS         = 'proj-onnx-model'   // fixed, not a parameter (token is sent to this namespace's routes)
     // Fixed (not build parameters): the token is sent to these hosts, so they must not be user-controllable.
     OCP_SERVER = 'https://kubernetes.default.svc:443'
     MLFLOW_URI = 'https://rh-ai.apps.ocp.jkwnt.sandbox1955.opentlc.com/mlflow'

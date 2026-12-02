@@ -1,10 +1,11 @@
-# KServe RawDeployment for my-onnx-model (proj-onnx-model).
-# Model files come from PVC 'iris-onnx-model' (my-onnx-model/1/model.onnx),
-# staged by download_model_to_pvc_pipeline.yaml (mlflow-to-pvc-downloader run).
-# Apply: oc apply -n proj-onnx-model -f kserve-rawdeployment-my-onnx-model.yaml
-# NOTE: pvc:// mounts SUBDIRECTORY CONTENTS - storageUri points at the model
-# dir; OVMS sees /mnt/models/1/model.onnx. ReadWriteOnce: scale down the ISVC
-# before re-running the download pipeline, or keep both on the same node.
+# KServe RawDeployment: ServingRuntime (OpenVINO Model Server) + InferenceService.
+# Applied by run_all.sh phase 7, which RENDERS this file first. These fields are overridden
+# from properties.json / the names resolved in phase 5, so the values below are placeholders:
+#   InferenceService metadata.name + display-name  <- .deployment.isvc_name (+ "-<version>" if taken)
+#   metadata.namespace                              <- $NS
+#   spec.predictor.model.storageUri                 <- pvc://<resolved PVC>/<.deployment.model_name>
+# pvc:// mounts SUBDIRECTORY CONTENTS: OVMS sees /mnt/models/<version_dir>/model.onnx.
+# The ServingRuntime is shared by every InferenceService created from this file.
 
 ---
 apiVersion: serving.kserve.io/v1alpha1

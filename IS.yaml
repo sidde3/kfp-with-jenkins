@@ -1,0 +1,38 @@
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  annotations:
+    opendatahub.io/runtime-image-desc: "Sidd: Pipeline runtime image with PyTorch, CUDA, and Python 3.12."
+    opendatahub.io/runtime-image-name: "Sidd | PyTorch | CUDA | Python 3.12"
+    opendatahub.io/runtime-image-order: "1"
+  labels:
+    app.kubernetes.io/part-of: workbenches
+    app.opendatahub.io/workbenches: "true"
+    component.opendatahub.io/name: notebooks
+    opendatahub.io/component: "true"
+    opendatahub.io/notebook-image: "true"
+    opendatahub.io/runtime-image: "true"
+  name: runtime-pytorch-cuda-py312
+spec:
+  lookupPolicy:
+    local: true
+  tags:
+    - name: "3.5"
+      annotations:
+        opendatahub.io/default-image: "true"
+        opendatahub.io/runtime-image-recommended: "true"
+        opendatahub.io/notebook-software: |
+          [
+            {"name": "Python", "version": "v3.12"},
+            {"name": "PyTorch", "version": "CUDA"}
+          ]
+        openshift.io/imported-from: registry.redhat.io/rhoai/odh-pipeline-runtime-pytorch-cuda-py312-rhel9
+      from:
+        kind: DockerImage
+        name: registry.redhat.io/rhoai/odh-pipeline-runtime-pytorch-cuda-py312-rhel9:v3.5.3-1793675239
+      importPolicy:
+        importMode: Legacy
+        scheduled: false
+      referencePolicy:
+        type: Source
+

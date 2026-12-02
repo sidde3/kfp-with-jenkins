@@ -1,32 +1,26 @@
 #!/usr/bin/env bash
 # =============================================================================
-# run_all.sh - end-to-end MLOps workflow driver
+# run_all.sh - end-to-end MLOps workflow driver (all inputs live next to this script)
 #
-# Stitches the model-training and model-deployment pipelines together:
+#   0. Preflight: validate properties.json, names, manifests, RBAC, connectivity
+#   1. Upload iris_pipeline.yaml to KFP          (name: iris-model-training)
+#   2. Trigger a run, parameters from properties.json (.training)
+#   3. Poll per-task status until the run SUCCEEDs
+#   4. Find the model version this run registered in MLflow -> .deployment.model_version
+#   5. Resolve ISVC/PVC names (properties.json; "-<version>" appended if already taken)
+#      and create the PVC from pvc-onnx-model.yaml
+#   6. Run download_model_to_pvc_pipeline.yaml (stages the OVMS layout on the PVC)
+#   7. Render + apply kserve-inferenceservice.yaml, wait for Ready
+#   8. Smoke test the model through `oc port-forward`
 #
-#   1. Upload src/pipeline/model-training/iris_pipeline.yaml  (name: iris-model-training)
-#   2. Trigger a run, reading parameters from properties.json (.training)
-#   3. Poll per-task status until every task SUCCEEDs
-#   4. Read the newly registered model VERSION from the MLflow registry
-#      and write it into properties.json (.deployment.model_version)
-#      - deployment.model_name MUST equal training.registered_model_name
-#   5. Create the PVC from model-deployment/pvc-onnx-model.yaml
-#   6. Upload + run model-deployment/download_model_to_pvc_pipeline.yaml
-#      (stages the OVMS layout on the PVC from the registry version above)
-#   7. Apply the KServe manifest (ServingRuntime + InferenceService)
-#   8. Run an inference smoke test against the predictor
-#
-# Usage:  ./run_all.sh            (full workflow)
-#         ./run_all.sh 1 2 3      (only selected phases)
+# Usage:  ./run_all.sh            (full workflow, phases 0-8)
+#         ./run_all.sh 0          (preflight only)
+#         ./run_all.sh 5 6 7 8    (selected phases)
 # =============================================================================
 set -euo pipefail
 
-# project root = dir holding properties.json (script dir, or its parent if kept in scripts/)
-_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "$_HERE/properties.json" ]]; then ROOT="$_HERE"; else ROOT="$(dirname "$_HERE")"; fi
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # this folder
 PROPS="$ROOT/properties.json"
-MD="$ROOT/src/pipeline/model_deployment"
-MT="$ROOT/src/pipeline/model_training"
 
 # ---------------------------------------------------------------- environment
 # NS / TOKEN / MLFLOW_URI can be injected by Jenkins; defaults keep local use working.
@@ -79,7 +73,7 @@ poll_run() {
 phase_train() {
   echo "=== PHASE 1-3: upload training pipeline, run, poll ==="
   local pid rid
-  pid=$(upload_pipeline "iris-model-training" "$MT/iris_pipeline.yaml")
+  pid=$(upload_pipeline "iris-model-training" "$ROOT/iris_pipeline.yaml")
   echo "pipeline_id: $pid"
 
   local versions
@@ -196,7 +190,7 @@ state_get() { jq -r ".$1" "$STATE"; }
 # render_isvc_manifest ISVC PVC DIR -> v1 List (ServingRuntime + InferenceService) on stdout,
 # with namespace, ISVC name/display-name and storageUri filled in from properties.json/state.
 render_isvc_manifest() {
-  oc create --dry-run=client -f "$MD/kserve-rawdeployment-my-onnx-model.yaml" -o json 2>/dev/null \
+  oc create --dry-run=client -f "$ROOT/kserve-inferenceservice.yaml" -o json 2>/dev/null \
     | jq -cs --arg ns "$NS" --arg isvc "$1" --arg pvc "$2" --arg dir "$3" '
         [ .[] | (if .kind=="List" then .items[] else . end)
           | .metadata.namespace = $ns
@@ -225,7 +219,7 @@ phase_pvc() {
       -e "s|^  name: onnx-model-storage.*|  name: $pvc|" \
       -e "s|storage: 2Gi.*|storage: $size|" \
       -e "s|storageClassName: gp3-csi.*|storageClassName: $sc|" \
-      "$MD/pvc-onnx-model.yaml" | oc apply -n "$NS" -f - >/dev/null
+      "$ROOT/pvc-onnx-model.yaml" | oc apply -n "$NS" -f - >/dev/null
   # With volumeBindingMode=WaitForFirstConsumer (e.g. gp3-csi) the PVC stays Pending until
   # a pod mounts it - phase 6 is that first consumer - so waiting for Bound here would hang.
   mode=$(oc get storageclass "$sc" -o jsonpath='{.volumeBindingMode}' 2>/dev/null || true)
@@ -243,7 +237,7 @@ phase_stage_model() {
   local pid rid pver params run pvc
   pvc=$(state_get pvc)
   echo "staging model into PVC $pvc (folder '$(jq_get '.deployment.model_name')')"
-  pid=$(upload_pipeline "mlflow-to-pvc-downloader" "$MD/download_model_to_pvc_pipeline.yaml")
+  pid=$(upload_pipeline "mlflow-to-pvc-downloader" "$ROOT/download_model_to_pvc_pipeline.yaml")
   pver=$(api_get "/pipelines/$pid/versions" | jq -r '.pipeline_versions[0].pipeline_version_id')
 
   # parameters: .deployment (registry name/version/subpath/etc.); the PVC is the resolved one
@@ -279,7 +273,7 @@ phase_deploy() {
   # render first: fail fast, before touching any cluster config
   rendered=$(render_isvc_manifest "$isvc" "$pvc" "$dir")
   if [[ "$(echo "$rendered" | jq -r '[.items[].kind] | sort | join(",")' 2>/dev/null)" != "InferenceService,ServingRuntime" ]]; then
-    echo "ERROR: could not render ServingRuntime + InferenceService from $MD/kserve-rawdeployment-my-onnx-model.yaml"; return 1
+    echo "ERROR: could not render ServingRuntime + InferenceService from $ROOT/kserve-inferenceservice.yaml"; return 1
   fi
 
   # enablePVC window: patch the KServe config, then apply immediately (the operator reverts
@@ -303,50 +297,33 @@ phase_deploy() {
 }
 
 phase_infer() {
-  echo "=== PHASE 8: inference smoke test ==="
+  echo "=== PHASE 8: inference smoke test (oc port-forward) ==="
   require_names || return 1
-  local isvc pod ph i
+  local isvc port="${SMOKE_PORT:-18888}" cport pf out="" i
   isvc=$(state_get isvc)
-  pod="infer-smoke-$(date +%s)"
-  # OVMS serves the model under the InferenceService name (--model_name={{.Name}}), so the
-  # URL uses $isvc. The pod retries because the model may still be loading right after Ready.
-  cat <<POD_EOF | oc apply -n "$NS" -f - >/dev/null
-apiVersion: v1
-kind: Pod
-metadata:
-  name: $pod
-spec:
-  serviceAccountName: pipeline-runner-dspa
-  restartPolicy: Never
-  containers:
-  - name: infer
-    image: curlimages/curl:latest
-    command: ["sh","-c"]
-    args:
-    - |
-      for i in 1 2 3 4 5 6; do
-        out=\$(curl -s -m 15 -X POST http://$isvc-predictor.$NS.svc.cluster.local:8888/v2/models/$isvc/infer \\
-          -H "Content-Type: application/json" \\
-          -d '{"inputs":[{"name":"float_input","shape":[3,4],"datatype":"FP32","data":[5.1,3.5,1.4,0.2,6.7,3.0,5.2,2.3,5.9,3.0,4.2,1.5]}]}')
-        case "\$out" in *'"outputs"'*) break;; esac
-        echo "attempt \$i: no valid response yet" >&2; sleep 10
-      done
-      echo "\$out"
-      case "\$out" in *'"outputs"'*) exit 0;; *) exit 1;; esac
-POD_EOF
-  for i in $(seq 1 60); do
-    ph=$(oc get pod "$pod" -n "$NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
-    [[ "$ph" == "Succeeded" || "$ph" == "Failed" ]] && break
-    sleep 5
+  # Forward to the predictor Deployment (the Service is headless, so svc/ forwarding does not
+  # translate ports). The model container's port is read from the Deployment, not assumed.
+  cport=$(oc get deploy "$isvc-predictor" -n "$NS" \
+      -o jsonpath='{.spec.template.spec.containers[?(@.name=="kserve-container")].ports[0].containerPort}' 2>/dev/null || true)
+  if [[ -z "$cport" ]]; then echo "ERROR: Deployment $isvc-predictor (container kserve-container) not found in $NS"; return 1; fi
+  oc port-forward -n "$NS" "deploy/$isvc-predictor" "$port:$cport" >/dev/null 2>&1 &
+  pf=$!
+  # Retry: the tunnel needs a moment and the model may still be loading right after Ready.
+  for i in $(seq 1 30); do
+    if ! kill -0 "$pf" 2>/dev/null; then echo "ERROR: oc port-forward exited (is local port $port busy?)"; break; fi
+    out=$(curl -s -m 5 -X POST "http://127.0.0.1:$port/v2/models/$isvc/infer" \
+      -H "Content-Type: application/json" \
+      -d '{"inputs":[{"name":"float_input","shape":[3,4],"datatype":"FP32","data":[5.1,3.5,1.4,0.2,6.7,3.0,5.2,2.3,5.9,3.0,4.2,1.5]}]}' || true)
+    echo "$out" | jq -e '.outputs' >/dev/null 2>&1 && break
+    sleep 3
   done
-  echo "--- inference response (pod phase: ${ph:-unknown}):"
-  oc logs "$pod" -n "$NS" 2>&1 | tee "/tmp/$pod.log"
-  oc delete pod "$pod" -n "$NS" --wait=false >/dev/null 2>&1 || true
-  # expected labels for the smoke rows: 0 (setosa), 2 (virginica), 1 (versicolor)
-  if grep -q '"data": \[0, 2, 1\]' "/tmp/$pod.log"; then
-    echo "--- smoke test PASSED"; rm -f "/tmp/$pod.log"
+  kill "$pf" 2>/dev/null || true; wait "$pf" 2>/dev/null || true
+  echo "--- inference response:"; echo "$out"
+  # expected labels for the three smoke rows: 0 (setosa), 2 (virginica), 1 (versicolor)
+  if echo "$out" | jq -e '.outputs[] | select(.name=="label") | .data == [0, 2, 1]' >/dev/null 2>&1; then
+    echo "--- smoke test PASSED"
   else
-    echo "--- smoke test FAILED (unexpected or missing output)"; rm -f "/tmp/$pod.log"; return 1
+    echo "--- smoke test FAILED (unexpected or missing output)"; return 1
   fi
 }
 
@@ -394,7 +371,7 @@ phase_preflight() {
   done
 
   # --- manifest renders into ServingRuntime + InferenceService, and the ISVC's runtime exists in it
-  local mf="$MD/kserve-rawdeployment-my-onnx-model.yaml" rendered rt
+  local mf="$ROOT/kserve-inferenceservice.yaml" rendered rt
   if [[ ! -f "$mf" ]]; then bad "missing $mf"
   else
     rendered=$(render_isvc_manifest "preflight-isvc" "preflight-pvc" "$md" 2>/dev/null || true)
@@ -408,7 +385,7 @@ phase_preflight() {
 
   # --- input files
   local f
-  for f in "$MT/iris_pipeline.yaml" "$MD/download_model_to_pvc_pipeline.yaml" "$MD/pvc-onnx-model.yaml"; do
+  for f in "$ROOT/iris_pipeline.yaml" "$ROOT/download_model_to_pvc_pipeline.yaml" "$ROOT/pvc-onnx-model.yaml"; do
     [[ -f "$f" ]] && ok "found ${f#$ROOT/}" || bad "missing ${f#$ROOT/}"
   done
 

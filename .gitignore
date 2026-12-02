@@ -4,3 +4,4 @@ __pycache__/
 .last_training_run_id
 .pipeline_id
 .training_run_id
+.deploy_state.json

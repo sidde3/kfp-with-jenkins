@@ -237,7 +237,7 @@ pipeline {
 
     post {
         always {
-            archiveArtifacts artifacts: 'properties.json,.last_training_run_id,.pipeline_id,.training_run_id',
+            archiveArtifacts artifacts: 'properties.json,.deploy_state.json,.last_training_run_id,.pipeline_id,.training_run_id',
                              allowEmptyArchive: true
             sh 'rm -f "$KUBECONFIG"'
         }

@@ -142,20 +142,92 @@ phase_record_version() {
   echo "properties.json updated: .deployment.model_version=$version"
 }
 
+# ---------------------------------------------------------------- deployment names
+# Names for the ISVC and PVC come from properties.json (.deployment.isvc_name / .pvc_name).
+# If a resource with that name already exists (a model is running on it; the PVC is RWO and
+# already mounted), the name is suffixed with the model version: <base>-<version>, and if even
+# that exists, <base>-<version>-2, -3 ... The result is resolved ONCE in phase 5 and stored in
+# $STATE so phases 5-8 use identical names.
+STATE="$ROOT/.deploy_state.json"
+
+# res_exists KIND NAME : rc 0 = exists, rc 1 = absent. Any OTHER error aborts - an API/auth
+# failure must never be mistaken for "name is free".
+res_exists() {
+  local out
+  if out=$(oc get "$1" "$2" -n "$NS" -o name 2>&1); then return 0; fi
+  if grep -qiE 'NotFound|not found' <<<"$out"; then return 1; fi
+  echo "ERROR: cannot check $1/$2 in $NS: $out" >&2
+  exit 2
+}
+
+# free_name KIND BASE VERSION -> first unused of: BASE, BASE-V, BASE-V-2, BASE-V-3, ...
+free_name() {
+  local kind="$1" base="$2" v="$3" cand="$2" n=1
+  while :; do
+    if ! res_exists "$kind" "$cand"; then echo "$cand"; return 0; fi
+    n=$((n+1))
+    [[ $n -gt 30 ]] && { echo "ERROR: no free name found for $kind $base" >&2; return 1; }
+    if [[ $n -eq 2 ]]; then cand="$base-$v"; else cand="$base-$v-$((n-1))"; fi
+  done
+}
+
+names_key() { echo "$NS|$(jq_get '.deployment.model_version')|$(jq_get '.deployment.isvc_name')|$(jq_get '.deployment.pvc_name')"; }
+
+resolve_names() {
+  local v ib pb isvc pvc
+  v=$(jq_get '.deployment.model_version'); ib=$(jq_get '.deployment.isvc_name'); pb=$(jq_get '.deployment.pvc_name')
+  if [[ -z "$v" || "$v" == "null" ]]; then echo "ERROR: deployment.model_version is empty - run phase 4 first" >&2; return 1; fi
+  # same version + same base names + same namespace => reuse (keeps re-runs of a phase idempotent)
+  if [[ -f "$STATE" && "$(jq -r '.key // empty' "$STATE")" == "$(names_key)" ]]; then return 0; fi
+  isvc=$(free_name inferenceservices.serving.kserve.io "$ib" "$v") || return 1
+  pvc=$(free_name pvc "$pb" "$v") || return 1
+  jq -n --arg key "$(names_key)" --arg v "$v" --arg isvc "$isvc" --arg pvc "$pvc" \
+      '{key:$key, model_version:$v, isvc:$isvc, pvc:$pvc}' > "$STATE"
+}
+
+# phases 6-8 must use the names phase 5 resolved for THIS version
+require_names() {
+  if [[ ! -f "$STATE" || "$(jq -r '.key // empty' "$STATE")" != "$(names_key)" ]]; then
+    echo "ERROR: deployment names not resolved for this model version - run phase 5 first" >&2; return 1
+  fi
+}
+state_get() { jq -r ".$1" "$STATE"; }
+
+# render_isvc_manifest ISVC PVC DIR -> v1 List (ServingRuntime + InferenceService) on stdout,
+# with namespace, ISVC name/display-name and storageUri filled in from properties.json/state.
+render_isvc_manifest() {
+  oc create --dry-run=client -f "$MD/kserve-rawdeployment-my-onnx-model.yaml" -o json 2>/dev/null \
+    | jq -cs --arg ns "$NS" --arg isvc "$1" --arg pvc "$2" --arg dir "$3" '
+        [ .[] | (if .kind=="List" then .items[] else . end)
+          | .metadata.namespace = $ns
+          | if .kind=="InferenceService" then
+              .metadata.name = $isvc
+              | .metadata.annotations["openshift.io/display-name"] = $isvc
+              | .spec.predictor.model.storageUri = "pvc://\($pvc)/\($dir)"
+            else . end ]
+        | {apiVersion:"v1", kind:"List", items: .}'
+}
+
+phase_names() {   # debugging aid: show what phase 5 would resolve
+  resolve_names && jq . "$STATE"
+}
+
 phase_pvc() {
   echo "=== PHASE 5: create the PVC ==="
-  local size sc
-  size=$(jq_get '.deployment.pvc_size')
-  sc=$(jq_get '.deployment.storage_class')
+  resolve_names || return 1
+  local size sc pvc isvc mode
+  size=$(jq_get '.deployment.pvc_size'); sc=$(jq_get '.deployment.storage_class')
+  pvc=$(state_get pvc); isvc=$(state_get isvc)
+  echo "resolved names for model version $(jq_get '.deployment.model_version'):"
+  echo "  InferenceService: $isvc   (base '$(jq_get '.deployment.isvc_name')')"
+  echo "  PVC:              $pvc   (base '$(jq_get '.deployment.pvc_name')')"
   sed -e "s|namespace: proj-onnx-model.*|namespace: $NS|" \
-      -e "s|^  name: onnx-model-storage.*|  name: $(jq_get '.deployment.pvc_name')|" \
+      -e "s|^  name: onnx-model-storage.*|  name: $pvc|" \
       -e "s|storage: 2Gi.*|storage: $size|" \
       -e "s|storageClassName: gp3-csi.*|storageClassName: $sc|" \
       "$MD/pvc-onnx-model.yaml" | oc apply -n "$NS" -f - >/dev/null
   # With volumeBindingMode=WaitForFirstConsumer (e.g. gp3-csi) the PVC stays Pending until
   # a pod mounts it - phase 6 is that first consumer - so waiting for Bound here would hang.
-  local mode pvc
-  pvc=$(jq_get '.deployment.pvc_name')
   mode=$(oc get storageclass "$sc" -o jsonpath='{.volumeBindingMode}' 2>/dev/null || true)
   if [[ "$mode" == "WaitForFirstConsumer" ]]; then
     echo "PVC $pvc created (storage class $sc is WaitForFirstConsumer: it binds when phase 6 mounts it)"
@@ -167,11 +239,14 @@ phase_pvc() {
 
 phase_stage_model() {
   echo "=== PHASE 6: run the download-model-to-PVC pipeline ==="
-  local pid rid pver params run
+  require_names || return 1
+  local pid rid pver params run pvc
+  pvc=$(state_get pvc)
+  echo "staging model into PVC $pvc (folder '$(jq_get '.deployment.model_name')')"
   pid=$(upload_pipeline "mlflow-to-pvc-downloader" "$MD/download_model_to_pvc_pipeline.yaml")
   pver=$(api_get "/pipelines/$pid/versions" | jq -r '.pipeline_versions[0].pipeline_version_id')
 
-  # parameters: .deployment (registry name/version/subpath/pvc/etc.)
+  # parameters: .deployment (registry name/version/subpath/etc.); the PVC is the resolved one
   params=$(jq -c \
       '{tracking_uri: $uri,
         registered_model_name: .deployment.registered_model_name,
@@ -179,8 +254,8 @@ phase_stage_model() {
         onnx_artifact_subpath: .deployment.onnx_artifact_subpath,
         model_name: .deployment.model_name,
         version_dir: .deployment.version_dir,
-        pvc_name: .deployment.pvc_name}' \
-      --arg uri "$MLFLOW_URI" "$PROPS")
+        pvc_name: $pvc}' \
+      --arg uri "$MLFLOW_URI" --arg pvc "$pvc" "$PROPS")
 
   run=$(api_post "/runs" "$(jq -n \
       --arg name "mlflow-to-pvc-$(date +%s)" \
@@ -196,35 +271,46 @@ phase_stage_model() {
 
 phase_deploy() {
   echo "=== PHASE 7: apply KServe ServingRuntime + InferenceService ==="
-  # enablePVC window: patch the KServe config, then apply immediately (the
-  # operator reverts the CM later; the ISVC is validated in this window).
-  # ConfigMap data values must be STRINGS: re-encode the modified JSON with tojson
-  # (splicing it in as a JSON object makes the API reject the patch).
-  local patch
+  require_names || return 1
+  local isvc pvc dir rendered patch
+  isvc=$(state_get isvc); pvc=$(state_get pvc); dir=$(jq_get '.deployment.model_name')
+  echo "InferenceService '$isvc'  <-  pvc://$pvc/$dir"
+
+  # render first: fail fast, before touching any cluster config
+  rendered=$(render_isvc_manifest "$isvc" "$pvc" "$dir")
+  if [[ "$(echo "$rendered" | jq -r '[.items[].kind] | sort | join(",")' 2>/dev/null)" != "InferenceService,ServingRuntime" ]]; then
+    echo "ERROR: could not render ServingRuntime + InferenceService from $MD/kserve-rawdeployment-my-onnx-model.yaml"; return 1
+  fi
+
+  # enablePVC window: patch the KServe config, then apply immediately (the operator reverts
+  # the CM later; the ISVC is validated in this window).
+  # ConfigMap data values must be STRINGS: re-encode the modified JSON with tojson.
   patch=$(oc get cm inferenceservice-config -n redhat-ods-applications \
       -o jsonpath='{.data.storageInitializer}' \
     | jq -c '{data: {storageInitializer: (. + {enablePVC: true} | tojson)}}')
-  oc patch cm inferenceservice-config -n redhat-ods-applications \
-      --type=merge -p "$patch" >/dev/null
-  oc apply -n "$NS" -f "$MD/kserve-rawdeployment-my-onnx-model.yaml" >/dev/null
+  oc patch cm inferenceservice-config -n redhat-ods-applications --type=merge -p "$patch" >/dev/null
+  echo "$rendered" | oc apply -f - >/dev/null
 
-  echo "waiting for InferenceService Ready..."
-  local i=0
-  until oc get isvc "$(jq_get '.deployment.isvc_name')" -n "$NS" \
-        -o jsonpath='{.status.conditions[*].type}' 2>/dev/null | grep -q Ready; do
-    i=$((i+1)); [[ $i -gt 40 ]] && { echo "ISVC not Ready after 200s"; return 1; }
-    sleep 5
-  done
-  echo "InferenceService Ready"
+  echo "waiting for InferenceService $isvc to be Ready (status, not just condition name)..."
+  if ! oc wait --for=condition=Ready "inferenceservice/$isvc" -n "$NS" --timeout=300s; then
+    echo "--- InferenceService did not become Ready; diagnostics:"
+    oc get inferenceservice "$isvc" -n "$NS" \
+       -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.message}{"\n"}{end}' || true
+    oc get pods -n "$NS" 2>/dev/null | grep -E "NAME|$isvc" || true
+    return 1
+  fi
+  echo "InferenceService $isvc Ready"
 }
 
 phase_infer() {
   echo "=== PHASE 8: inference smoke test ==="
-  local isvc model_name
-  isvc=$(jq_get '.deployment.isvc_name')
-  model_name=$(jq_get '.deployment.model_name')
-  local pod="infer-smoke-$(date +%s)"
-  cat <<EOF | oc apply -n "$NS" -f - >/dev/null
+  require_names || return 1
+  local isvc pod ph i
+  isvc=$(state_get isvc)
+  pod="infer-smoke-$(date +%s)"
+  # OVMS serves the model under the InferenceService name (--model_name={{.Name}}), so the
+  # URL uses $isvc. The pod retries because the model may still be loading right after Ready.
+  cat <<POD_EOF | oc apply -n "$NS" -f - >/dev/null
 apiVersion: v1
 kind: Pod
 metadata:
@@ -238,19 +324,30 @@ spec:
     command: ["sh","-c"]
     args:
     - |
-      curl -s -m 15 -X POST http://$isvc-predictor.$NS.svc.cluster.local:8888/v2/models/$model_name/infer \
-        -H "Content-Type: application/json" \
-        -d '{"inputs":[{"name":"float_input","shape":[3,4],"datatype":"FP32","data":[5.1,3.5,1.4,0.2,6.7,3.0,5.2,2.3,5.9,3.0,4.2,1.5]}]}'
-  restartPolicy: Never
-EOF
-  oc wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" -n "$NS" --timeout=180s
-  echo "--- inference response:"
-  oc logs "$pod" -n "$NS"
+      for i in 1 2 3 4 5 6; do
+        out=\$(curl -s -m 15 -X POST http://$isvc-predictor.$NS.svc.cluster.local:8888/v2/models/$isvc/infer \\
+          -H "Content-Type: application/json" \\
+          -d '{"inputs":[{"name":"float_input","shape":[3,4],"datatype":"FP32","data":[5.1,3.5,1.4,0.2,6.7,3.0,5.2,2.3,5.9,3.0,4.2,1.5]}]}')
+        case "\$out" in *'"outputs"'*) break;; esac
+        echo "attempt \$i: no valid response yet" >&2; sleep 10
+      done
+      echo "\$out"
+      case "\$out" in *'"outputs"'*) exit 0;; *) exit 1;; esac
+POD_EOF
+  for i in $(seq 1 60); do
+    ph=$(oc get pod "$pod" -n "$NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    [[ "$ph" == "Succeeded" || "$ph" == "Failed" ]] && break
+    sleep 5
+  done
+  echo "--- inference response (pod phase: ${ph:-unknown}):"
+  oc logs "$pod" -n "$NS" 2>&1 | tee "/tmp/$pod.log"
+  oc delete pod "$pod" -n "$NS" --wait=false >/dev/null 2>&1 || true
   # expected labels for the smoke rows: 0 (setosa), 2 (virginica), 1 (versicolor)
-  oc logs "$pod" -n "$NS" | grep -q '"data": \[0, 2, 1\]' \
-      && echo "--- smoke test PASSED" \
-      || { echo "--- smoke test UNEXPECTED output"; return 1; }
-  oc delete pod "$pod" -n "$NS" --grace-period=0 --force >/dev/null 2>&1 || true
+  if grep -q '"data": \[0, 2, 1\]' "/tmp/$pod.log"; then
+    echo "--- smoke test PASSED"; rm -f "/tmp/$pod.log"
+  else
+    echo "--- smoke test FAILED (unexpected or missing output)"; rm -f "/tmp/$pod.log"; return 1
+  fi
 }
 
 # ---------------------------------------------------------------- preflight
@@ -277,24 +374,36 @@ phase_preflight() {
   else bad "modelName ($mn) != training.registered_model_name ($tn): phase 4 would look up the wrong model"; fi
   [[ -z "$dn" || "$dn" == "$mn" ]] || bad "deployment.registered_model_name ($dn) != modelName ($mn)"
 
-  # --- ISVC manifest vs properties.json (names must line up or phase 7/8 wait on / call the wrong thing)
-  local mf="$MD/kserve-rawdeployment-my-onnx-model.yaml" isvc name uri isvc_prop model_prop pvc_prop mns
-  isvc_prop=$(jq_get '.deployment.isvc_name'); model_prop=$(jq_get '.deployment.model_name'); pvc_prop=$(jq_get '.deployment.pvc_name')
+  # --- deployment names: valid Kubernetes names, with room for the version suffix
+  local nm
+  for nm in isvc_name pvc_name; do
+    local val; val=$(jq_get ".deployment.$nm")
+    if [[ "$val" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#val} -le 40 ]]; then ok "deployment.$nm '$val' is a valid name"
+    else bad "deployment.$nm '$val' must be lowercase alphanumerics/'-' (DNS-1123) and <= 40 chars (room for '-<version>' and '-predictor')"; fi
+  done
+  local md; md=$(jq_get '.deployment.model_name')
+  [[ "$md" =~ ^[A-Za-z0-9._-]+$ ]] && ok "deployment.model_name '$md' = folder on the PVC (OVMS serves the model under the ISVC name)" \
+    || bad "deployment.model_name '$md' must be a plain folder name"
+
+  # --- what will happen with the names on THIS cluster right now (version is appended on a clash)
+  local b
+  for nm in "inferenceservices.serving.kserve.io:isvc_name" "pvc:pvc_name"; do
+    b=$(jq_get ".deployment.${nm#*:}")
+    if res_exists "${nm%%:*}" "$b"; then ok "'$b' already exists -> will be deployed as '$b-<model version>'"
+    else ok "'$b' is free -> will be used as is"; fi
+  done
+
+  # --- manifest renders into ServingRuntime + InferenceService, and the ISVC's runtime exists in it
+  local mf="$MD/kserve-rawdeployment-my-onnx-model.yaml" rendered rt
   if [[ ! -f "$mf" ]]; then bad "missing $mf"
   else
-    isvc=$(oc create --dry-run=client -f "$mf" -o json 2>/dev/null \
-      | jq -c '[(if .kind=="List" then .items[] else . end) | select(.kind=="InferenceService")][0]')
-    name=$(echo "$isvc" | jq -r '.metadata.name // empty')
-    uri=$(echo "$isvc" | jq -r '.spec.predictor.model.storageUri // empty')
-    mns=$(echo "$isvc" | jq -r '.metadata.namespace // empty')
-    [[ -n "$name" ]] || bad "no InferenceService found in $mf"
-    [[ "$name" == "$isvc_prop" ]] && ok "InferenceService name '$name' == deployment.isvc_name" \
-      || bad "manifest InferenceService name is '$name' but deployment.isvc_name is '$isvc_prop' (phase 7 would wait forever)"
-    [[ "$model_prop" == "$isvc_prop" ]] && ok "deployment.model_name == isvc_name ($model_prop; OVMS serves the model under the service name)" \
-      || bad "deployment.model_name ('$model_prop') != deployment.isvc_name ('$isvc_prop'): OVMS uses --model_name={{.Name}}, so staging dir, URL and service name must all match"
-    [[ "$uri" == "pvc://$pvc_prop/$model_prop" ]] && ok "storageUri '$uri' matches pvc_name/model_name" \
-      || bad "manifest storageUri is '$uri' but properties imply 'pvc://$pvc_prop/$model_prop'"
-    [[ "$mns" == "$NS" ]] && ok "manifest namespace == $NS" || bad "manifest namespace is '$mns', expected '$NS'"
+    rendered=$(render_isvc_manifest "preflight-isvc" "preflight-pvc" "$md" 2>/dev/null || true)
+    if [[ "$(echo "$rendered" | jq -r '[.items[].kind] | sort | join(",")' 2>/dev/null)" == "InferenceService,ServingRuntime" ]]; then
+      ok "manifest renders (ServingRuntime + InferenceService; name, namespace, storageUri injected)"
+      rt=$(echo "$rendered" | jq -r '.items[] | select(.kind=="InferenceService") | .spec.predictor.model.runtime')
+      echo "$rendered" | jq -e --arg rt "$rt" '.items[] | select(.kind=="ServingRuntime" and .metadata.name==$rt)' >/dev/null 2>&1 \
+        && ok "InferenceService runtime '$rt' is defined in the manifest" || bad "InferenceService runtime '$rt' is not defined in the manifest"
+    else bad "could not render ServingRuntime + InferenceService from $mf"; fi
   fi
 
   # --- input files
@@ -340,6 +449,7 @@ PHASES=(${@:-0 1 2 3 4 5 6 7 8})
 for p in "${PHASES[@]}"; do
   case "$p" in
     0)     phase_preflight ;;
+    names) phase_names ;;
     1|2|3) phase_train ;;
     4)     phase_record_version ;;
     5)     phase_pvc ;;

@@ -21,7 +21,7 @@
     "pip_trusted_host": ""
   },
   "deployment": {
-    "model_name": "my-onnx-model",
+    "model_name": "iris-randomforest",
     "model_version": "4",
     "registered_model_name": "iris-randomforest",
     "onnx_artifact_subpath": "onnx/model-ov.onnx",
@@ -29,6 +29,6 @@
     "pvc_size": "2Gi",
     "storage_class": "gp3-csi",
     "version_dir": "1",
-    "isvc_name": "my-onnx-model"
+    "isvc_name": "iris-onnx-model"
   }
 }

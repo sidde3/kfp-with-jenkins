@@ -152,8 +152,17 @@ phase_pvc() {
       -e "s|storage: 2Gi.*|storage: $size|" \
       -e "s|storageClassName: gp3-csi.*|storageClassName: $sc|" \
       "$MD/pvc-onnx-model.yaml" | oc apply -n "$NS" -f - >/dev/null
-  oc wait --for=jsonpath='{.status.phase}'=Bound "pvc/$(jq_get '.deployment.pvc_name')" -n "$NS" --timeout=120s
-  echo "PVC bound"
+  # With volumeBindingMode=WaitForFirstConsumer (e.g. gp3-csi) the PVC stays Pending until
+  # a pod mounts it - phase 6 is that first consumer - so waiting for Bound here would hang.
+  local mode pvc
+  pvc=$(jq_get '.deployment.pvc_name')
+  mode=$(oc get storageclass "$sc" -o jsonpath='{.volumeBindingMode}' 2>/dev/null || true)
+  if [[ "$mode" == "WaitForFirstConsumer" ]]; then
+    echo "PVC $pvc created (storage class $sc is WaitForFirstConsumer: it binds when phase 6 mounts it)"
+  else
+    oc wait --for=jsonpath='{.status.phase}'=Bound "pvc/$pvc" -n "$NS" --timeout=120s
+    echo "PVC bound"
+  fi
 }
 
 phase_stage_model() {

@@ -4,6 +4,7 @@
 //   Jenkins stage                         run_all.sh phase
 //   -----------------------------------------------------------------
 //   Login                                 (new: oc login with Jenkins credential)
+//   Phase 0: Preflight Checks             ./run_all.sh 0  (validate config + cluster BEFORE training)
 //   Phase 1: Upload Training Pipeline     1  (inline curl, as in phase_train)
 //   Phase 2: Trigger Training Run         2  (inline curl)
 //   Phase 3: Poll Training Run            3  (inline curl)
@@ -55,6 +56,17 @@ pipeline {
                         echo "logged in as: $(oc whoami)"
                     '''
                 }
+            }
+        }
+
+        // PHASE 0 - Fail fast: validate config consistency + cluster prerequisites
+        //           (names in properties.json vs manifests, MLflow/KFP access, RBAC, storage class)
+        stage('Phase 0: Preflight Checks') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                    set -euo pipefail
+                    "$ROOT/run_all.sh" 0
+                '''
             }
         }
 

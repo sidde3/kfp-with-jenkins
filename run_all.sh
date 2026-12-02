@@ -253,10 +253,93 @@ EOF
   oc delete pod "$pod" -n "$NS" --grace-period=0 --force >/dev/null 2>&1 || true
 }
 
+# ---------------------------------------------------------------- preflight
+# Phase 0: validate config consistency + cluster prerequisites BEFORE the (slow) training
+# run, so a bad name / missing permission fails in seconds with a clear message.
+phase_preflight() {
+  echo "=== PHASE 0: preflight checks ==="
+  local fail=0
+  ok()  { echo "  [ok]   $*"; }
+  bad() { echo "  [FAIL] $*"; fail=1; }
+
+  # --- properties.json: required keys present
+  local k
+  for k in modelName training.registered_model_name deployment.registered_model_name \
+           deployment.model_name deployment.isvc_name deployment.pvc_name deployment.pvc_size \
+           deployment.storage_class deployment.onnx_artifact_subpath deployment.version_dir; do
+    if [[ -n "$(jq -r ".$k // empty" "$PROPS")" ]]; then :; else bad "properties.json: '$k' is missing/empty"; fi
+  done
+
+  # --- registry model name must be the same everywhere
+  local mn tn dn
+  mn=$(jq_get '.modelName'); tn=$(jq_get '.training.registered_model_name'); dn=$(jq_get '.deployment.registered_model_name // ""')
+  if [[ "$mn" == "$tn" ]]; then ok "modelName == training.registered_model_name ($mn)"
+  else bad "modelName ($mn) != training.registered_model_name ($tn): phase 4 would look up the wrong model"; fi
+  [[ -z "$dn" || "$dn" == "$mn" ]] || bad "deployment.registered_model_name ($dn) != modelName ($mn)"
+
+  # --- ISVC manifest vs properties.json (names must line up or phase 7/8 wait on / call the wrong thing)
+  local mf="$MD/kserve-rawdeployment-my-onnx-model.yaml" isvc name uri isvc_prop model_prop pvc_prop mns
+  isvc_prop=$(jq_get '.deployment.isvc_name'); model_prop=$(jq_get '.deployment.model_name'); pvc_prop=$(jq_get '.deployment.pvc_name')
+  if [[ ! -f "$mf" ]]; then bad "missing $mf"
+  else
+    isvc=$(oc create --dry-run=client -f "$mf" -o json 2>/dev/null \
+      | jq -c '[(if .kind=="List" then .items[] else . end) | select(.kind=="InferenceService")][0]')
+    name=$(echo "$isvc" | jq -r '.metadata.name // empty')
+    uri=$(echo "$isvc" | jq -r '.spec.predictor.model.storageUri // empty')
+    mns=$(echo "$isvc" | jq -r '.metadata.namespace // empty')
+    [[ -n "$name" ]] || bad "no InferenceService found in $mf"
+    [[ "$name" == "$isvc_prop" ]] && ok "InferenceService name '$name' == deployment.isvc_name" \
+      || bad "manifest InferenceService name is '$name' but deployment.isvc_name is '$isvc_prop' (phase 7 would wait forever)"
+    [[ "$model_prop" == "$isvc_prop" ]] && ok "deployment.model_name == isvc_name ($model_prop; OVMS serves the model under the service name)" \
+      || bad "deployment.model_name ('$model_prop') != deployment.isvc_name ('$isvc_prop'): OVMS uses --model_name={{.Name}}, so staging dir, URL and service name must all match"
+    [[ "$uri" == "pvc://$pvc_prop/$model_prop" ]] && ok "storageUri '$uri' matches pvc_name/model_name" \
+      || bad "manifest storageUri is '$uri' but properties imply 'pvc://$pvc_prop/$model_prop'"
+    [[ "$mns" == "$NS" ]] && ok "manifest namespace == $NS" || bad "manifest namespace is '$mns', expected '$NS'"
+  fi
+
+  # --- input files
+  local f
+  for f in "$MT/iris_pipeline.yaml" "$MD/download_model_to_pvc_pipeline.yaml" "$MD/pvc-onnx-model.yaml"; do
+    [[ -f "$f" ]] && ok "found ${f#$ROOT/}" || bad "missing ${f#$ROOT/}"
+  done
+
+  # --- cluster: login, namespace, DSPA route, KFP + MLflow reachable
+  oc whoami >/dev/null 2>&1 && ok "oc logged in as $(oc whoami)" || bad "oc is not logged in"
+  oc get ns "$NS" >/dev/null 2>&1 && ok "namespace $NS exists" || bad "namespace $NS not found"
+  local code
+  code=$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$API/pipelines?page_size=1" || true)
+  [[ "$code" == "200" ]] && ok "KFP API reachable ($KFP_HOST)" || bad "KFP API returned HTTP $code ($KFP_HOST)"
+  code=$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "X-MLFLOW-WORKSPACE: $NS" \
+        "$MLFLOW_URI/api/2.0/mlflow/experiments/search?max_results=1" || true)
+  [[ "$code" == "200" ]] && ok "MLflow reachable ($MLFLOW_URI)" || bad "MLflow returned HTTP $code ($MLFLOW_URI)"
+
+  # --- cluster: the pipeline pods' service account must be allowed to log AND register models
+  local sa="system:serviceaccount:$NS:pipeline-runner-dspa" res allowed
+  if oc get sa pipeline-runner-dspa -n "$NS" >/dev/null 2>&1; then
+    ok "ServiceAccount pipeline-runner-dspa exists"
+    for res in experiments registeredmodels; do
+      allowed=$(printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"%s","resourceAttributes":{"group":"mlflow.kubeflow.org","resource":"%s","verb":"create","namespace":"%s"}}}' \
+          "$sa" "$res" "$NS" | oc create -f - -o jsonpath='{.status.allowed}' 2>/dev/null || true)
+      [[ "$allowed" == "true" ]] && ok "pipeline-runner-dspa may create MLflow $res" \
+        || bad "pipeline-runner-dspa may NOT create MLflow $res (bind ClusterRole mlflow-operator-mlflow-integration to it in $NS)"
+    done
+  else bad "ServiceAccount pipeline-runner-dspa not found in $NS"; fi
+
+  # --- cluster: storage class + KServe config patch rights
+  local sc; sc=$(jq_get '.deployment.storage_class')
+  oc get storageclass "$sc" >/dev/null 2>&1 && ok "storage class $sc exists" || bad "storage class $sc not found"
+  oc auth can-i patch configmap/inferenceservice-config -n redhat-ods-applications >/dev/null 2>&1 \
+    && ok "may patch inferenceservice-config (phase 7)" || bad "may NOT patch configmap inferenceservice-config in redhat-ods-applications (phase 7 needs it)"
+
+  if [[ $fail -ne 0 ]]; then echo "=== PREFLIGHT FAILED - fix the [FAIL] items above before running ==="; return 1; fi
+  echo "=== preflight passed ==="
+}
+
 # ---------------------------------------------------------------- main
-PHASES=(${@:-1 2 3 4 5 6 7 8})
+PHASES=(${@:-0 1 2 3 4 5 6 7 8})
 for p in "${PHASES[@]}"; do
   case "$p" in
+    0)     phase_preflight ;;
     1|2|3) phase_train ;;
     4)     phase_record_version ;;
     5)     phase_pvc ;;

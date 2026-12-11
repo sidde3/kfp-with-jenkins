@@ -178,7 +178,7 @@ phase_record_version() {
       -H "X-MLFLOW-WORKSPACE: $NS" \\
       --data-urlencode "filter=name='${model_name}'" --data-urlencode "max_results=200" \\
       "$MLFLOW_URI/api/2.0/mlflow/model-versions/search" \\
-    | _sanitize_json | jq -r --argjson t "$started_ms" '
+    | jq -r --argjson t "$started_ms" '
         [.model_versions[]? | select((.creation_timestamp|tonumber) >= $t)
          | .version | tonumber] | max // empty')
   if [[ -z "$version" ]]; then

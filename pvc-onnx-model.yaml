@@ -1,0 +1,29 @@
+# PVC that holds the staged OVMS model repository (<model>/<version>/model.onnx).
+#
+# BEFORE APPLYING: edit the lines marked "<-- CHANGE ME" below
+#   - namespace         : the target namespace ($NS); this exported file hardcodes the
+#                         source cluster's project and MUST NOT be applied as-is
+#   - storage           : requested size (about 2x the model size; the pipeline keeps a raw MLflow copy)
+#   - storageClassName  : a StorageClass from your cluster (list them: oc get storageclass)
+# Then apply:
+#   oc apply -f pvc-onnx-model.yaml
+#
+# ReadWriteOnce: only one node can mount it at a time, so the download pipeline
+# and the InferenceService predictor must not run on different nodes at once.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: onnx-model-storage        # <-- CHANGE ME if you rename the PVC (keep ISVC storageUri in sync)
+  namespace: proj-onnx-model       # <-- CHANGE ME if you move clusters/projects
+  annotations:
+    openshift.io/display-name: onnx-model
+  labels:
+    opendatahub.io/dashboard: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi            # <-- CHANGE ME (size)
+  storageClassName: gp3-csi   # <-- CHANGE ME (storage class)
+  volumeMode: Filesystem

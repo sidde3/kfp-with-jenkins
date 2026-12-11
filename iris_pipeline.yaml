@@ -1,0 +1,1929 @@
+# PIPELINE DEFINITION
+# Name: iris-kfp-mlflow
+# Description: Iris RandomForest: S3 data -> training -> MLflow tracking -> evaluation -> ONNX + OpenVINO validation -> MLflow registry
+# Inputs:
+#    agreement_threshold: float [Default: 0.95]
+#    max_depth: int [Default: 0.0]
+#    min_accuracy: float [Default: 0.85]
+#    min_f1_macro: float [Default: 0.85]
+#    min_samples_leaf: int [Default: 1.0]
+#    min_samples_split: int [Default: 2.0]
+#    mlflow_evaluation_experiment_name: str [Default: 'iris-kfp-evaluation']
+#    mlflow_experiment_name: str [Default: 'iris-kfp-training']
+#    n_estimators: int [Default: 100.0]
+#    pip_index_url: str [Default: '']
+#    pip_trusted_host: str [Default: '']
+#    random_seed: int [Default: 42.0]
+#    random_state: int [Default: 42.0]
+#    registered_model_name: str [Default: 'iris-randomforest']
+#    s3_bucket: str [Default: 'ml-datasets']
+#    s3_prefix: str [Default: 'iris/dataset/']
+#    train_share: float [Default: 0.7]
+#    validation_share: float [Default: 0.15]
+components:
+  comp-convert-and-validate-onnx:
+    executorLabel: exec-convert-and-validate-onnx
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        test_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        agreement_threshold:
+          defaultValue: 0.95
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        mlflow_run_id:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        onnx_metadata:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        onnx_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        openvino_validation_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        prediction_comparison_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        agreement_pct:
+          parameterType: NUMBER_DOUBLE
+        ov_validation_status:
+          parameterType: STRING
+  comp-download-from-s3:
+    executorLabel: exec-download-from-s3
+    inputDefinitions:
+      parameters:
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        s3_bucket:
+          parameterType: STRING
+        s3_prefix:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        dataset_csv:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        dataset_source:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-evaluate-model:
+    executorLabel: exec-evaluate-model
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        test_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        min_accuracy:
+          defaultValue: 0.85
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        min_f1_macro:
+          defaultValue: 0.85
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        mlflow_run_id:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        classification_report_json:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        confusion_matrix_json:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        evaluation_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        accuracy:
+          parameterType: NUMBER_DOUBLE
+        evaluation_status:
+          parameterType: STRING
+        f1_macro:
+          parameterType: NUMBER_DOUBLE
+  comp-inspect-and-validate-dataset:
+    executorLabel: exec-inspect-and-validate-dataset
+    inputDefinitions:
+      artifacts:
+        dataset_csv:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        validation_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-log-evaluation-to-mlflow:
+    executorLabel: exec-log-evaluation-to-mlflow
+    inputDefinitions:
+      artifacts:
+        classification_report_json:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        confusion_matrix_json:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        evaluation_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        min_accuracy:
+          defaultValue: 0.9
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        mlflow_evaluation_experiment_name:
+          defaultValue: iris-kfp-evaluation
+          isOptional: true
+          parameterType: STRING
+        mlflow_run_id:
+          parameterType: STRING
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        accuracy:
+          parameterType: NUMBER_DOUBLE
+        evaluation_status:
+          parameterType: STRING
+        mlflow_experiment_id:
+          parameterType: STRING
+        mlflow_run_id:
+          parameterType: STRING
+  comp-log-training-to-mlflow:
+    executorLabel: exec-log-training-to-mlflow
+    inputDefinitions:
+      artifacts:
+        dataset_source:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        training_metadata:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        mlflow_experiment_name:
+          defaultValue: iris-kfp-training
+          isOptional: true
+          parameterType: STRING
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        mlflow_experiment_id:
+          parameterType: STRING
+        mlflow_run_id:
+          parameterType: STRING
+  comp-register-model:
+    executorLabel: exec-register-model
+    inputDefinitions:
+      artifacts:
+        evaluation_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        onnx_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        openvino_validation_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        training_metadata:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        min_accuracy:
+          defaultValue: 0.85
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        mlflow_evaluation_run_id:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        mlflow_experiment_id:
+          parameterType: STRING
+        mlflow_run_id:
+          parameterType: STRING
+        model_description:
+          defaultValue: Iris RandomForest (scikit-learn) with ONNX + OpenVINO validation
+          isOptional: true
+          parameterType: STRING
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        registered_model_name:
+          defaultValue: iris-randomforest
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        registered_model_name:
+          parameterType: STRING
+        registered_model_version:
+          parameterType: STRING
+  comp-split-dataset:
+    executorLabel: exec-split-dataset
+    inputDefinitions:
+      artifacts:
+        dataset_csv:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        random_seed:
+          defaultValue: 42.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        train_share:
+          defaultValue: 0.7
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        validation_share:
+          defaultValue: 0.15
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        split_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        test_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        train_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        validation_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        train_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        max_depth:
+          defaultValue: 0.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        min_samples_leaf:
+          defaultValue: 1.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        min_samples_split:
+          defaultValue: 2.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        n_estimators:
+          defaultValue: 100.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        random_state:
+          defaultValue: 42.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        training_metadata:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-convert-and-validate-onnx:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - convert_and_validate_onnx
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef convert_and_validate_onnx(\n    model: dsl.Input[dsl.Model],\n\
+          \    test_dataset: dsl.Input[dsl.Dataset],\n    onnx_model: dsl.Output[dsl.Model],\n\
+          \    onnx_metadata: dsl.Output[dsl.Artifact],\n    openvino_validation_report:\
+          \ dsl.Output[dsl.Artifact],\n    prediction_comparison_report: dsl.Output[dsl.Artifact],\n\
+          \    mlflow_run_id: str = \"\",\n    agreement_threshold: float = 0.95,\n\
+          \    pip_index_url: str = \"\",\n    pip_trusted_host: str = \"\",\n) ->\
+          \ NamedTuple(\"Outputs\", [(\"ov_validation_status\", str), (\"agreement_pct\"\
+          , float)]):\n    \"\"\"skl2onnx conversion -> structure check -> OpenVINO\
+          \ convert/compile/infer.\n\n    The minimal base image ships none of pandas/numpy/scikit-learn/joblib\
+          \ nor\n    the ONNX toolchain; everything is installed at task runtime with\
+          \ exact\n    pins (pip_index_url/pip_trusted_host support customer mirrors).\
+          \ OpenVINO\n    cannot convert TreeEnsembleClassifier, so the graph is rewritten\
+          \ to\n    primitive ops and gated on scikit-learn agreement.\n    \"\"\"\
+          \n    import importlib\n    import json\n    import os\n    import shutil\n\
+          \    import subprocess\n    import sys\n\n    for _mod, _pkg in [\n    \
+          \    (\"numpy\", \"numpy==2.3.5\"),\n        (\"pandas\", \"pandas==2.2.3\"\
+          ),\n        (\"sklearn\", \"scikit-learn==1.8.0\"),\n        (\"joblib\"\
+          , \"joblib==1.5.3\"),\n        (\"skl2onnx\", \"skl2onnx==1.20.0\"),\n \
+          \       (\"onnx\", \"onnx==1.22.0\"),\n        (\"onnxruntime\", \"onnxruntime==1.25.0\"\
+          ),\n        (\"openvino\", \"openvino==2026.2.1\"),\n    ]:\n        try:\n\
+          \            importlib.import_module(_mod)\n        except ImportError:\n\
+          \            pip_args = [sys.executable, \"-m\", \"pip\", \"install\", \"\
+          --quiet\"]\n            if pip_index_url:\n                pip_args += [\"\
+          --index-url\", pip_index_url]\n            for _h in [h for h in pip_trusted_host.split(\"\
+          ,\") if h.strip()]:\n                pip_args += [\"--trusted-host\", _h.strip()]\n\
+          \            print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    import joblib\n    import numpy as np\n    import onnx\n\
+          \    import onnxruntime as ort\n    import pandas as pd\n    import skl2onnx\n\
+          \    from onnx import TensorProto, helper\n    from skl2onnx.common.data_types\
+          \ import FloatTensorType\n\n    def _write_json(path, payload):\n      \
+          \  tmp = path + \".tmp\"\n        with open(tmp, \"w\", encoding=\"utf-8\"\
+          ) as h:\n            json.dump(payload, h, indent=2, sort_keys=True, default=str)\n\
+          \        os.replace(tmp, path)\n\n    # ---- 1. skl2onnx conversion (zipmap\
+          \ OFF: OpenVINO cannot convert it) ---\n    with open(model.path, \"rb\"\
+          ) as h:\n        bundle = joblib.load(h)\n    clf = bundle[\"model\"]\n\
+          \    feature_names = bundle.get(\"feature_names\") or [\n        \"sepal\
+          \ length (cm)\", \"sepal width (cm)\", \"petal length (cm)\", \"petal width\
+          \ (cm)\"]\n    n_features = len(feature_names)\n\n    df = pd.read_csv(test_dataset.path)\n\
+          \    X_test = df[feature_names].to_numpy(dtype=np.float32)\n    skl_predictions\
+          \ = np.asarray(clf.predict(X_test)).astype(np.int64)\n\n    onx = skl2onnx.convert_sklearn(\n\
+          \        clf,\n        initial_types=[(\"float_input\", FloatTensorType([None,\
+          \ n_features]))],\n        options={id(clf): {\"zipmap\": False}},\n   \
+          \     target_opset={\"\": 15, \"ai.onnx.ml\": 1},\n    )\n    os.makedirs(onnx_model.path,\
+          \ exist_ok=True)\n    onnx_path = os.path.join(onnx_model.path, \"model.onnx\"\
+          )\n    with open(onnx_path, \"wb\") as h:\n        h.write(onx.SerializeToString())\n\
+          \    print(\"converted to ONNX:\", onnx_path, os.path.getsize(onnx_path),\
+          \ \"bytes\")\n\n    # ---- 2. structure validation -------------------------------------------\n\
+          \    model_check = onnx.load(onnx_path)\n    onnx.checker.check_model(model_check,\
+          \ full_check=True)\n    structure = {\n        \"opsets\": [{\"domain\"\
+          : o.domain or \"ai.onnx\", \"version\": o.version}\n                   for\
+          \ o in model_check.opset_import],\n        \"operator_types\": sorted({n.op_type\
+          \ for n in model_check.graph.node}),\n        \"inputs\": [{\"name\": i.name,\n\
+          \                    \"dtype\": onnx.TensorProto.DataType.Name(i.type.tensor_type.elem_type)}\n\
+          \                   for i in model_check.graph.input],\n    }\n    _write_json(onnx_metadata.path,\
+          \ {\n        \"producer\": \"skl2onnx\", \"skl2onnx_version\": skl2onnx.__version__,\n\
+          \        \"n_features\": n_features, \"feature_names\": feature_names,\n\
+          \        \"structure\": structure,\n    })\n\n    # ---- 3. rewrite to primitive\
+          \ ops (OpenVINO has no TreeEnsemble rule) ---\n    tec = next(n for n in\
+          \ model_check.graph.node if n.op_type == \"TreeEnsembleClassifier\")\n\n\
+          \    def _attr_list(node, name):\n        for a in node.attribute:\n   \
+          \         if a.name == name:\n                if a.type == onnx.AttributeProto.FLOATS:\
+          \ return list(a.floats)\n                if a.type == onnx.AttributeProto.INTS:\
+          \ return list(a.ints)\n                if a.type == onnx.AttributeProto.STRINGS:\
+          \ return [s.decode() for s in a.strings]\n                if a.type == onnx.AttributeProto.STRING:\
+          \ return [a.s.decode()]\n        raise ValueError(f\"attribute {name!r}\
+          \ missing\")\n\n    tree_ids = _attr_list(tec, \"nodes_treeids\")\n    feat\
+          \ = _attr_list(tec, \"nodes_featureids\")\n    thr = _attr_list(tec, \"\
+          nodes_values\")\n    modes = _attr_list(tec, \"nodes_modes\")\n    true_ids\
+          \ = _attr_list(tec, \"nodes_truenodeids\")\n    false_ids = _attr_list(tec,\
+          \ \"nodes_falsenodeids\")\n    c_tree = _attr_list(tec, \"class_treeids\"\
+          )\n    c_node = _attr_list(tec, \"class_nodeids\")\n    c_class = _attr_list(tec,\
+          \ \"class_ids\")\n    c_weight = _attr_list(tec, \"class_weights\")\n  \
+          \  post = (_attr_list(tec, \"post_transform\") or [\"NONE\"])[0]\n\n   \
+          \ n_nodes = len(modes)\n    n_classes = max(c_class) + 1\n    trees = sorted(set(tree_ids))\n\
+          \    n_leaves = sum(1 for m in modes if m == \"LEAF\")\n    node_ord = {};\
+          \ counters = {}\n    for i, t in enumerate(tree_ids):\n        node_ord[(t,\
+          \ counters.get(t, 0))] = i\n        counters[t] = counters.get(t, 0) + 1\n\
+          \    global_leaf = {}\n    for i, m in enumerate(modes):\n        if m ==\
+          \ \"LEAF\":\n            global_leaf[i] = len(global_leaf)\n\n    def add_init(name,\
+          \ arr):\n        arr = np.asarray(arr)\n        dt = TensorProto.FLOAT if\
+          \ arr.dtype == np.float32 else (\n            TensorProto.DOUBLE if arr.dtype\
+          \ == np.float64 else TensorProto.INT64)\n        new_inits.append(helper.make_tensor(name,\
+          \ dt, list(arr.shape), arr.flatten().tolist()))\n\n    new_inits, new_nodes\
+          \ = [], []\n\n    def n(op, ins, outs, **attrs):\n        new_nodes.append(helper.make_node(op,\
+          \ ins, outs, **attrs))\n\n    def axes_init(name, axes):\n        add_init(name,\
+          \ np.asarray(axes, dtype=np.int64))\n        return name\n\n    # EXACT\
+          \ comparisons: LEQ -> LessOrEqual, LT -> Less, in float64 (skl2onnx\n  \
+          \  # stores thresholds as doubles; float32 rounding flips boundary samples).\n\
+          \    add_init(\"cfe_feat_idx\", np.asarray(feat, dtype=np.int64))\n    t_arr\
+          \ = np.asarray(thr, dtype=np.float64)\n    modes_arr = np.asarray(modes)\n\
+          \    add_init(\"cfe_rhs_leq\", np.where(modes_arr == \"BRANCH_LEQ\", t_arr,\
+          \ 0.0).reshape(1, n_nodes))\n    add_init(\"cfe_rhs_lt\", np.where(modes_arr\
+          \ == \"BRANCH_LT\", t_arr, 0.0).reshape(1, n_nodes))\n    add_init(\"cfe_is_leq\"\
+          , (modes_arr == \"BRANCH_LEQ\").astype(np.float64).reshape(1, n_nodes))\n\
+          \    add_init(\"cfe_is_lt\", (modes_arr == \"BRANCH_LT\").astype(np.float64).reshape(1,\
+          \ n_nodes))\n    n(\"Gather\", [tec.input[0], \"cfe_feat_idx\"], [\"cfe_gathered\"\
+          ], axis=1)\n    n(\"Cast\", [\"cfe_gathered\"], [\"cfe_x64\"], to=TensorProto.DOUBLE)\n\
+          \    n(\"LessOrEqual\", [\"cfe_x64\", \"cfe_rhs_leq\"], [\"cfe_leq_b\"])\n\
+          \    n(\"Less\", [\"cfe_x64\", \"cfe_rhs_lt\"], [\"cfe_lt_b\"])\n    n(\"\
+          Cast\", [\"cfe_leq_b\"], [\"cfe_leq_f\"], to=TensorProto.DOUBLE)\n    n(\"\
+          Cast\", [\"cfe_lt_b\"], [\"cfe_lt_f\"], to=TensorProto.DOUBLE)\n    n(\"\
+          Mul\", [\"cfe_leq_f\", \"cfe_is_leq\"], [\"cfe_leq_m\"])\n    n(\"Mul\"\
+          , [\"cfe_lt_f\", \"cfe_is_lt\"], [\"cfe_lt_m\"])\n    n(\"Add\", [\"cfe_leq_m\"\
+          , \"cfe_lt_m\"], [\"cfe_bit\"])\n    add_init(\"cfe_one\", np.array([1.0],\
+          \ dtype=np.float64))\n    n(\"Sub\", [\"cfe_one\", \"cfe_bit\"], [\"cfe_bit_inv\"\
+          ])\n\n    # path indicators: AND over edges == ReduceMin; off-path excluded\
+          \ via 1e9\n    BIG = 1e9\n    t_hit = np.zeros((n_nodes, n_leaves), dtype=np.float64)\n\
+          \    f_hit = np.zeros((n_nodes, n_leaves), dtype=np.float64)\n    off =\
+          \ np.ones((n_nodes, n_leaves), dtype=np.float64)\n    for t in trees:\n\
+          \        stack = [(0, ())]\n        while stack:\n            nid, path\
+          \ = stack.pop()\n            gi = node_ord[(t, nid)]\n            if modes[gi]\
+          \ == \"LEAF\":\n                col = global_leaf[gi]\n                for\
+          \ (e, took) in path:\n                    (t_hit if took else f_hit)[e,\
+          \ col] = 1.0\n                    off[e, col] = 0.0\n            else:\n\
+          \                stack.append((true_ids[gi], path + ((gi, True),)))\n  \
+          \              stack.append((false_ids[gi], path + ((gi, False),)))\n  \
+          \  add_init(\"cfe_t_hit\", t_hit.reshape(1, n_nodes, n_leaves))\n    add_init(\"\
+          cfe_f_hit\", f_hit.reshape(1, n_nodes, n_leaves))\n    add_init(\"cfe_off\"\
+          , (off * BIG).reshape(1, n_nodes, n_leaves))\n    ax2 = axes_init(\"cfe_ax2\"\
+          , [2])\n    n(\"Unsqueeze\", [\"cfe_bit\", ax2], [\"cfe_bit3\"])\n    n(\"\
+          Unsqueeze\", [\"cfe_bit_inv\", ax2], [\"cfe_bit_inv3\"])\n    n(\"Mul\"\
+          , [\"cfe_bit3\", \"cfe_t_hit\"], [\"cfe_mt3\"])\n    n(\"Mul\", [\"cfe_bit_inv3\"\
+          , \"cfe_f_hit\"], [\"cfe_mf3\"])\n    n(\"Add\", [\"cfe_mt3\", \"cfe_mf3\"\
+          ], [\"cfe_mtf3\"])\n    n(\"Add\", [\"cfe_mtf3\", \"cfe_off\"], [\"cfe_m3\"\
+          ])\n    ax1 = axes_init(\"cfe_ax1\", [1])\n    n(\"ReduceMin\", [\"cfe_m3\"\
+          , ax1], [\"cfe_reached\"], keepdims=0)\n\n    # leaf scores: class_weights\
+          \ carry the leaf value per (tree, node, class)\n    lw_mat = np.zeros((n_leaves,\
+          \ n_classes), dtype=np.float64)\n    for t, nid, c, w in zip(c_tree, c_node,\
+          \ c_class, c_weight):\n        gi = node_ord.get((t, nid))\n        if gi\
+          \ is not None and modes[gi] == \"LEAF\":\n            lw_mat[global_leaf[gi],\
+          \ c] += np.float64(w)\n    add_init(\"cfe_lw\", lw_mat)\n    n(\"MatMul\"\
+          , [\"cfe_reached\", \"cfe_lw\"], [\"cfe_scores\"])\n\n    # ORT accumulates\
+          \ votes in float32 - cast BEFORE argmax to match semantics\n    n(\"Cast\"\
+          , [\"cfe_scores\"], [\"cfe_probs_f32\"], to=TensorProto.FLOAT)\n    n(\"\
+          ArgMax\", [\"cfe_probs_f32\"], [\"cfe_argmax\"], axis=1, keepdims=1)\n \
+          \   add_init(\"cfe_shape\", np.array([-1], dtype=np.int64))\n    n(\"Reshape\"\
+          , [\"cfe_argmax\", \"cfe_shape\"], [\"cfe_label_flat\"])\n    n(\"Cast\"\
+          , [\"cfe_label_flat\"], [tec.output[0]], to=TensorProto.INT64)\n    if len(tec.output)\
+          \ > 1:\n        n(\"Identity\", [\"cfe_probs_f32\"], [tec.output[1]])\n\n\
+          \    keep = [nd for nd in model_check.graph.node if nd.op_type != \"TreeEnsembleClassifier\"\
+          ]\n    new_graph = helper.make_graph(\n        nodes=new_nodes + keep, name=model_check.graph.name\
+          \ + \"-ov\",\n        inputs=list(model_check.graph.input), outputs=list(model_check.graph.output),\n\
+          \        initializer=list(model_check.graph.initializer) + new_inits)\n\
+          \    default_opset = next((o.version for o in model_check.opset_import if\
+          \ o.domain == \"\"), 18)\n    new_model = helper.make_model(\n        new_graph,\
+          \ producer_name=\"iris-kfp/tree-to-primitive\",\n        opset_imports=[helper.make_opsetid(\"\
+          \", max(18, default_opset)),\n                       helper.make_opsetid(\"\
+          ai.onnx.ml\", 1)])\n    new_model.ir_version = model_check.ir_version\n\
+          \    onnx.checker.check_model(new_model)\n\n    # ---- parity gate: vs scikit-learn\
+          \ ground truth --------------------------\n    def _ort_labels(mm):\n  \
+          \      with __import__(\"tempfile\").NamedTemporaryFile(suffix=\".onnx\"\
+          , delete=False) as t:\n            onnx.save(mm, t.name)\n            tmp\
+          \ = t.name\n        labels = np.asarray(ort.InferenceSession(tmp).run(None,\
+          \ {\"float_input\": check_X})[0]).ravel()\n        os.unlink(tmp)\n    \
+          \    return labels\n\n    check_X = X_test  # real test data as the parity\
+          \ set\n    orig_vs_skl = float((_ort_labels(model_check) == skl_predictions).mean())\n\
+          \    new_vs_skl = float((_ort_labels(new_model) == skl_predictions).mean())\n\
+          \    if orig_vs_skl < 0.90:\n        raise RuntimeError(\n            f\"\
+          skl2onnx export disagrees with scikit-learn on \"\n            f\"{1 - orig_vs_skl:.1%}\
+          \ of rows - export not faithful.\")\n    if new_vs_skl < orig_vs_skl:\n\
+          \        raise RuntimeError(\n            f\"rewrite lost fidelity: sklearn-agreement\
+          \ {new_vs_skl:.4f} vs \"\n            f\"{orig_vs_skl:.4f} for the original\
+          \ export.\")\n    print(\"rewrite parity: sklearn-agreement %.4f on %d rows\"\
+          \ % (new_vs_skl, len(check_X)))\n\n    onnx.save(new_model, os.path.join(onnx_model.path,\
+          \ \"model-ov.onnx\"))\n\n    # ---- 4. OpenVINO Runtime validation -------------------------------------\n\
+          \    import openvino as ov\n\n    def _ov_outputs_to_labels(result, n_cls):\n\
+          \        labels = None\n        for out, value in result.items():\n    \
+          \        arr = np.asarray(value)\n            if arr.ndim == 1:\n      \
+          \          labels = arr.astype(np.int64)\n            elif arr.ndim == 2\
+          \ and arr.shape[1] == 1:\n                labels = arr.astype(np.int64).ravel()\n\
+          \            elif arr.ndim == 2 and arr.shape[1] == n_cls:\n           \
+          \     labels = np.argmax(arr, axis=1)\n        if labels is None:\n    \
+          \        raise RuntimeError(f\"cannot map OpenVINO outputs to labels\")\n\
+          \        return labels\n\n    core = ov.Core()\n    try:\n        ov_model\
+          \ = ov.convert_model(onnx_path)\n        direct_ok = True\n    except Exception\
+          \ as exc:\n        if \"TreeEnsembleClassifier\" not in str(exc):\n    \
+          \        raise\n        direct_ok = False\n        ov_model = ov.convert_model(os.path.join(onnx_model.path,\
+          \ \"model-ov.onnx\"))\n    compiled = core.compile_model(ov_model, \"CPU\"\
+          )\n    result = compiled.create_infer_request().infer(X_test)\n    ov_labels\
+          \ = _ov_outputs_to_labels(result, n_classes)\n    agreement = float((ov_labels\
+          \ == skl_predictions).mean()) * 100.0\n    passed = agreement >= float(agreement_threshold)\
+          \ * 100.0\n    print(\"OpenVINO validation: agreement %.2f%% (threshold\
+          \ %.2f%%)\" % (\n        agreement, agreement_threshold * 100))\n    if\
+          \ not passed:\n        raise RuntimeError(\n            f\"OpenVINO/scikit-learn\
+          \ agreement {agreement:.2f}% below threshold \"\n            f\"{agreement_threshold\
+          \ * 100:.2f}%.\")\n\n    ov_report = {\n        \"device\": \"CPU\", \"\
+          n_test_samples\": int(X_test.shape[0]),\n        \"n_classes\": n_classes,\
+          \ \"direct_conversion_ok\": direct_ok,\n        \"rewrite_required\": not\
+          \ direct_ok,\n        \"agreement_pct\": agreement, \"agreement_threshold\"\
+          : agreement_threshold * 100.0,\n        \"passed\": passed,\n    }\n   \
+          \ _write_json(openvino_validation_report.path, ov_report)\n\n    comparison\
+          \ = {\n        \"n_samples\": int(X_test.shape[0]),\n        \"skl_vs_onnxruntime_agreement_pct\"\
+          : float((skl_predictions == _ort_labels(model_check)).mean() * 100.0),\n\
+          \        \"skl_vs_openvino_agreement_pct\": agreement,\n        \"openvino_rewrite_required\"\
+          : not direct_ok,\n    }\n    _write_json(prediction_comparison_report.path,\
+          \ comparison)\n\n    # ---- log to the shared MLflow run (best effort) -------------------------\n\
+          \    if mlflow_run_id:\n        try:\n            try:\n               \
+          \ importlib.import_module(\"mlflow\")\n            except ImportError:\n\
+          \                pip_args = [sys.executable, \"-m\", \"pip\", \"install\"\
+          , \"--quiet\"]\n                if pip_index_url:\n                    pip_args\
+          \ += [\"--index-url\", pip_index_url]\n                for _h in [h for\
+          \ h in pip_trusted_host.split(\",\") if h.strip()]:\n                  \
+          \  pip_args += [\"--trusted-host\", _h.strip()]\n                subprocess.check_call(pip_args\
+          \ + [\"mlflow[kubernetes]==3.14.0\"])\n            from mlflow.tracking\
+          \ import MlflowClient\n            # The KFP pipeline server has direct\
+          \ MLflow integration: RHOAI\n            # injects KFP_MLFLOW_CONFIG (JSON:\
+          \ endpoint/authType/workspace/\n            # parentRunId/...) into every\
+          \ task pod - not a plain\n            # MLFLOW_TRACKING_URI. Read the real\
+          \ endpoint from there.\n            try:\n                _mlflow_cfg =\
+          \ json.loads(os.environ.get(\"KFP_MLFLOW_CONFIG\", \"{}\"))\n          \
+          \  except Exception:\n                _mlflow_cfg = {}\n            if _mlflow_cfg.get(\"\
+          endpoint\"):\n                os.environ[\"MLFLOW_TRACKING_URI\"] = _mlflow_cfg[\"\
+          endpoint\"]\n            if not os.environ.get(\"MLFLOW_TRACKING_AUTH\"\
+          ):\n                os.environ[\"MLFLOW_TRACKING_AUTH\"] = \"kubernetes-namespaced\"\
+          \n            client = MlflowClient()\n            client.log_artifact(mlflow_run_id,\
+          \ onnx_path, \"onnx\")\n            if os.path.exists(os.path.join(onnx_model.path,\
+          \ \"model-ov.onnx\")):\n                client.log_artifact(mlflow_run_id,\
+          \ os.path.join(onnx_model.path, \"model-ov.onnx\"), \"onnx\")\n        \
+          \    client.log_artifact(mlflow_run_id, onnx_metadata.path, \"onnx\")\n\
+          \            client.log_artifact(mlflow_run_id, openvino_validation_report.path,\
+          \ \"onnx\")\n            client.log_artifact(mlflow_run_id, prediction_comparison_report.path,\
+          \ \"onnx\")\n            client.log_metric(mlflow_run_id, \"onnx_ov_agreement_pct\"\
+          , agreement)\n            client.set_tag(mlflow_run_id, \"runtime_validation\"\
+          , \"OpenVINO\")\n        except Exception as exc:\n            print(\"\
+          WARNING: MLflow logging skipped:\", exc)\n\n    outputs = NamedTuple(\"\
+          Outputs\", [(\"ov_validation_status\", str), (\"agreement_pct\", float)])\n\
+          \    return outputs(\"PASSED\", float(agreement))\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 4.294967296
+          memoryRequest: 2.147483648
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 4Gi
+          resourceMemoryRequest: 2Gi
+    exec-download-from-s3:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - download_from_s3
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef download_from_s3(\n    s3_bucket: str,\n    s3_prefix: str,\n\
+          \    dataset_csv: dsl.Output[dsl.Dataset],\n    dataset_source: dsl.Output[dsl.Artifact],\n\
+          \    pip_index_url: str = \"\",\n    pip_trusted_host: str = \"\",\n):\n\
+          \    \"\"\"Resolve and download the Iris CSV from S3 (bucket + prefix parameters).\n\
+          \n    Credentials come from the pod environment (IRSA workload identity\
+          \ on the\n    task service account). Supports: exact object key, key without\
+          \ the .csv\n    extension, a folder holding one CSV, or an object prefix\
+          \ holding several\n    CSVs (lexicographically greatest = latest wins).\n\
+          \n    The minimal base image ships neither boto3 nor botocore; install at\
+          \ task\n    runtime (pip_index_url/pip_trusted_host support customer mirrors).\n\
+          \    \"\"\"\n    import importlib\n    import subprocess\n    import sys\n\
+          \n    for _mod, _pkg in [(\"boto3\", \"boto3==1.44.15\")]:\n        try:\n\
+          \            importlib.import_module(_mod)\n        except ImportError:\n\
+          \            pip_args = [sys.executable, \"-m\", \"pip\", \"install\", \"\
+          --quiet\"]\n            if pip_index_url:\n                pip_args += [\"\
+          --index-url\", pip_index_url]\n            for _h in [h for h in pip_trusted_host.split(\"\
+          ,\") if h.strip()]:\n                pip_args += [\"--trusted-host\", _h.strip()]\n\
+          \            print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    import boto3\n    from botocore.config import Config\n\
+          \n    def _client():\n        return boto3.client(\n            \"s3\",\n\
+          \            aws_access_key_id=os.environ.get(\"AWS_ACCESS_KEY_ID\") or\
+          \ None,\n            aws_secret_access_key=os.environ.get(\"AWS_SECRET_ACCESS_KEY\"\
+          ) or None,\n            aws_session_token=os.environ.get(\"AWS_SESSION_TOKEN\"\
+          ) or None,\n            region_name=os.environ.get(\"AWS_REGION\") or None,\n\
+          \            endpoint_url=os.environ.get(\"ML_PIPELINE_S3_ENDPOINT\") or\
+          \ None,\n            config=Config(retries={\"max_attempts\": 5, \"mode\"\
+          : \"adaptive\"},\n                          s3={\"addressing_style\": \"\
+          path\"}),\n        )\n\n    def _exists(c, b, k):\n        try:\n      \
+          \      c.head_object(Bucket=b, Key=k)\n            return True\n       \
+          \ except Exception:\n            return False\n\n    def _resolve(c, b,\
+          \ prefix):\n        if not prefix:\n            raise ValueError(\n    \
+          \            \"s3_prefix is empty. Provide the dataset object key or the\
+          \ \"\n                \"folder/prefix that contains exactly one CSV dataset.\"\
+          )\n        if _exists(c, b, prefix):\n            return prefix\n      \
+          \  if not prefix.endswith(\"/\") and _exists(c, b, prefix + \".csv\"):\n\
+          \            return prefix + \".csv\"\n        search = prefix if prefix.endswith(\"\
+          /\") else prefix + \"/\"\n        keys = []\n        for page in c.get_paginator(\"\
+          list_objects_v2\").paginate(Bucket=b, Prefix=search):\n            keys\
+          \ += [o[\"Key\"] for o in page.get(\"Contents\", [])]\n        csvs = [k\
+          \ for k in keys\n                if k.lower().endswith(\".csv\") and not\
+          \ k.split(\"/\")[-1].startswith(\"._\")]\n        if not csvs:\n       \
+          \     if keys:\n                raise ValueError(\n                    f\"\
+          objects exist under s3://{b}/{search} but none is a CSV: \"\n          \
+          \          f\"{keys[:5]}. Upload the dataset as .csv or set s3_prefix \"\
+          \n                    \"to the exact object key.\")\n            raise ValueError(\n\
+          \                f\"no objects found under s3://{b}/{search}. Verify bucket,\
+          \ \"\n                \"prefix and credentials.\")\n        if len(csvs)\
+          \ == 1:\n            return csvs[0]\n        print(\"multiple CSVs under\
+          \ prefix; selecting latest:\", max(csvs))\n        return max(csvs)\n\n\
+          \    import os\n\n    if not s3_bucket:\n        raise ValueError(\"s3_bucket\
+          \ parameter is empty.\")\n\n    c = _client()\n    key = _resolve(c, s3_bucket,\
+          \ s3_prefix)\n    print(\"resolved object key:\", key)\n    try:\n     \
+          \   c.download_file(s3_bucket, key, dataset_csv.path)\n    except Exception\
+          \ as exc:\n        code = \"\"\n        if hasattr(exc, \"response\") and\
+          \ isinstance(getattr(exc, \"response\", None), dict):\n            code\
+          \ = exc.response.get(\"Error\", {}).get(\"Code\", \"\")\n        if code\
+          \ in (\"AccessDenied\", \"403\") or \"AccessDenied\" in str(exc):\n    \
+          \        raise PermissionError(\n                f\"access denied reading\
+          \ s3://{s3_bucket}/{s3_prefix}. Check the \"\n                \"IRSA role\
+          \ / S3 credentials policy for the bucket.\") from exc\n        if code in\
+          \ (\"NoSuchBucket\", \"404\") or \"NoSuchBucket\" in str(exc):\n       \
+          \     raise FileNotFoundError(\n                f\"bucket {s3_bucket!r}\
+          \ does not exist (or the credentials \"\n                \"cannot see it).\
+          \ Verify s3_bucket and the endpoint.\") from exc\n        raise\n\n    size\
+          \ = os.path.getsize(dataset_csv.path)\n    if size == 0:\n        raise\
+          \ ValueError(f\"downloaded object s3://{s3_bucket}/{key} is empty.\")\n\
+          \    print(\"downloaded s3://%s/%s (%d bytes)\" % (s3_bucket, key, size))\n\
+          \n    # data provenance: what the model was trained on\n    import json\n\
+          \n    source = {\n        \"source_type\": \"s3\",\n        \"s3_bucket\"\
+          : s3_bucket,\n        \"s3_prefix\": s3_prefix,\n        \"s3_key\": key,\n\
+          \        \"s3_uri\": f\"s3://{s3_bucket}/{key}\",\n        \"object_size_bytes\"\
+          : int(size),\n    }\n    with open(dataset_source.path, \"w\", encoding=\"\
+          utf-8\") as h:\n        json.dump(source, h, indent=2)\n    print(\"dataset\
+          \ source:\", source[\"s3_uri\"])\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 0.5
+          cpuRequest: 0.25
+          memoryLimit: 0.536870912
+          memoryRequest: 0.268435456
+          resourceCpuLimit: 500m
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 512Mi
+          resourceMemoryRequest: 256Mi
+    exec-evaluate-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_model(\n    model: dsl.Input[dsl.Model],\n    test_dataset:\
+          \ dsl.Input[dsl.Dataset],\n    evaluation_report: dsl.Output[dsl.Artifact],\n\
+          \    confusion_matrix_json: dsl.Output[dsl.Artifact],\n    classification_report_json:\
+          \ dsl.Output[dsl.Artifact],\n    mlflow_run_id: str = \"\",\n    min_accuracy:\
+          \ float = 0.85,\n    min_f1_macro: float = 0.85,\n    pip_index_url: str\
+          \ = \"\",\n    pip_trusted_host: str = \"\",\n) -> NamedTuple(\"Outputs\"\
+          , [(\"evaluation_status\", str), (\"accuracy\", float), (\"f1_macro\", float)]):\n\
+          \    \"\"\"Score the test split, enforce thresholds, log to the shared MLflow\
+          \ run.\n\n    The minimal base image ships no pandas/numpy/scikit-learn/joblib;\
+          \ install\n    at task runtime (pip_index_url/pip_trusted_host support customer\
+          \ mirrors).\n    The MLflow client used for best-effort logging below is\
+          \ installed lazily,\n    only if ``mlflow_run_id`` is set (see ``_mlflow_log``).\n\
+          \    \"\"\"\n    import importlib\n    import subprocess\n    import sys\n\
+          \n    for _mod, _pkg in [\n        (\"numpy\", \"numpy==2.3.5\"),\n    \
+          \    (\"pandas\", \"pandas==2.2.3\"),\n        (\"sklearn\", \"scikit-learn==1.8.0\"\
+          ),\n        (\"joblib\", \"joblib==1.5.3\"),\n    ]:\n        try:\n   \
+          \         importlib.import_module(_mod)\n        except ImportError:\n \
+          \           pip_args = [sys.executable, \"-m\", \"pip\", \"install\", \"\
+          --quiet\"]\n            if pip_index_url:\n                pip_args += [\"\
+          --index-url\", pip_index_url]\n            for _h in [h for h in pip_trusted_host.split(\"\
+          ,\") if h.strip()]:\n                pip_args += [\"--trusted-host\", _h.strip()]\n\
+          \            print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    import json\n    import os\n\n    import joblib\n   \
+          \ import pandas as pd\n    from sklearn.metrics import (\n        accuracy_score,\
+          \ classification_report, confusion_matrix,\n        precision_recall_fscore_support,\n\
+          \    )\n\n    def _mlflow_log():\n        if not mlflow_run_id:\n      \
+          \      return\n        try:\n            try:\n                importlib.import_module(\"\
+          mlflow\")\n            except ImportError:\n                pip_args = [sys.executable,\
+          \ \"-m\", \"pip\", \"install\", \"--quiet\"]\n                if pip_index_url:\n\
+          \                    pip_args += [\"--index-url\", pip_index_url]\n    \
+          \            for _h in [h for h in pip_trusted_host.split(\",\") if h.strip()]:\n\
+          \                    pip_args += [\"--trusted-host\", _h.strip()]\n    \
+          \            subprocess.check_call(pip_args + [\"mlflow[kubernetes]==3.14.0\"\
+          ])\n            os.environ.setdefault(\"GIT_PYTHON_REFRESH\", \"quiet\"\
+          )\n            from mlflow.tracking import MlflowClient\n            # The\
+          \ KFP pipeline server has direct MLflow integration: RHOAI\n           \
+          \ # injects KFP_MLFLOW_CONFIG (JSON: endpoint/authType/workspace/\n    \
+          \        # parentRunId/...) into every task pod - not a plain\n        \
+          \    # MLFLOW_TRACKING_URI. Read the real endpoint from there.\n       \
+          \     try:\n                _mlflow_cfg = json.loads(os.environ.get(\"KFP_MLFLOW_CONFIG\"\
+          , \"{}\"))\n            except Exception:\n                _mlflow_cfg =\
+          \ {}\n            if _mlflow_cfg.get(\"endpoint\"):\n                os.environ[\"\
+          MLFLOW_TRACKING_URI\"] = _mlflow_cfg[\"endpoint\"]\n            if not os.environ.get(\"\
+          MLFLOW_TRACKING_AUTH\"):\n                os.environ[\"MLFLOW_TRACKING_AUTH\"\
+          ] = \"kubernetes-namespaced\"\n            client = MlflowClient()\n   \
+          \         client.log_metric(mlflow_run_id, \"eval_accuracy\", accuracy)\n\
+          \            client.log_metric(mlflow_run_id, \"eval_f1_macro\", float(f1_macro))\n\
+          \            client.set_tag(mlflow_run_id, \"evaluation_status\", report[\"\
+          status\"])\n            client.log_artifact(mlflow_run_id, evaluation_report.path,\
+          \ \"evaluation\")\n            client.log_artifact(mlflow_run_id, confusion_matrix_json.path,\
+          \ \"evaluation\")\n            client.log_artifact(mlflow_run_id, classification_report_json.path,\
+          \ \"evaluation\")\n        except Exception as exc:\n            print(\"\
+          WARNING: MLflow eval logging skipped:\", exc)\n\n    with open(model.path,\
+          \ \"rb\") as h:\n        bundle = joblib.load(h)\n    clf = bundle[\"model\"\
+          ]\n    class_names = bundle.get(\"class_names\") or [\"setosa\", \"versicolor\"\
+          , \"virginica\"]\n    feature_names = bundle.get(\"feature_names\") or [\n\
+          \        \"sepal length (cm)\", \"sepal width (cm)\", \"petal length (cm)\"\
+          , \"petal width (cm)\"]\n\n    df = pd.read_csv(test_dataset.path)\n   \
+          \ X, y_true = df[feature_names], df[\"target\"].astype(int)\n    y_pred\
+          \ = clf.predict(X)\n\n    accuracy = float(accuracy_score(y_true, y_pred))\n\
+          \    precision_macro, recall_macro, f1_macro, _ = precision_recall_fscore_support(\n\
+          \        y_true, y_pred, average=\"macro\", zero_division=0)\n    precision_w,\
+          \ recall_w, f1_w, _ = precision_recall_fscore_support(\n        y_true,\
+          \ y_pred, average=\"weighted\", zero_division=0)\n    cm = confusion_matrix(y_true,\
+          \ y_pred)\n    report_text = classification_report(y_true, y_pred, target_names=class_names,\n\
+          \                                        zero_division=0)\n    print(\"\
+          evaluation: accuracy=%.4f f1_macro=%.4f\" % (accuracy, f1_macro))\n\n  \
+          \  failed = accuracy < min_accuracy or float(f1_macro) < min_f1_macro\n\
+          \    status = \"FAILED\" if failed else \"PASSED\"\n    if failed:\n   \
+          \     print(\"ERROR: thresholds not met (min_accuracy\", min_accuracy,\n\
+          \              \"min_f1_macro\", min_f1_macro, \")\")\n\n    report = {\n\
+          \        \"accuracy\": accuracy,\n        \"precision_macro\": float(precision_macro),\n\
+          \        \"recall_macro\": float(recall_macro),\n        \"f1_macro\": float(f1_macro),\n\
+          \        \"precision_weighted\": float(precision_w),\n        \"recall_weighted\"\
+          : float(recall_w),\n        \"f1_weighted\": float(f1_w),\n        \"confusion_matrix\"\
+          : cm.tolist(),\n        \"class_names\": class_names,\n        \"n_test_samples\"\
+          : int(X.shape[0]),\n        \"thresholds\": {\"min_accuracy\": min_accuracy,\
+          \ \"min_f1_macro\": min_f1_macro},\n        \"status\": status,\n    }\n\
+          \    with open(evaluation_report.path, \"w\", encoding=\"utf-8\") as h:\n\
+          \        json.dump(report, h, indent=2)\n    with open(confusion_matrix_json.path,\
+          \ \"w\", encoding=\"utf-8\") as h:\n        json.dump({\"class_names\":\
+          \ class_names, \"matrix\": cm.tolist()}, h, indent=2)\n    with open(classification_report_json.path,\
+          \ \"w\", encoding=\"utf-8\") as h:\n        json.dump({\"report\": report_text,\
+          \ \"class_names\": class_names}, h, indent=2)\n\n    _mlflow_log()\n   \
+          \ outputs = NamedTuple(\"Outputs\", [(\"evaluation_status\", str), (\"accuracy\"\
+          , float), (\"f1_macro\", float)])\n    return outputs(status, accuracy,\
+          \ float(f1_macro))\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 1.0
+          cpuRequest: 0.5
+          memoryLimit: 1.073741824
+          memoryRequest: 0.536870912
+          resourceCpuLimit: '1'
+          resourceCpuRequest: 500m
+          resourceMemoryLimit: 1Gi
+          resourceMemoryRequest: 512Mi
+    exec-inspect-and-validate-dataset:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - inspect_and_validate_dataset
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef inspect_and_validate_dataset(\n    dataset_csv: dsl.Input[dsl.Dataset],\n\
+          \    validation_report: dsl.Output[dsl.Artifact],\n    pip_index_url: str\
+          \ = \"\",\n    pip_trusted_host: str = \"\",\n):\n    \"\"\"Inspect shape/dtypes/missing/duplicates/class\
+          \ balance; enforce the schema.\n\n    Fails the component when the dataset\
+          \ violates the Iris contract. Never\n    substitutes a built-in dataset.\n\
+          \n    The minimal base image ships no pandas/numpy; install at task runtime\n\
+          \    (pip_index_url/pip_trusted_host support customer mirrors).\n    \"\"\
+          \"\n    import importlib\n    import subprocess\n    import sys\n\n    for\
+          \ _mod, _pkg in [(\"numpy\", \"numpy==2.3.5\"), (\"pandas\", \"pandas==2.2.3\"\
+          )]:\n        try:\n            importlib.import_module(_mod)\n        except\
+          \ ImportError:\n            pip_args = [sys.executable, \"-m\", \"pip\"\
+          , \"install\", \"--quiet\"]\n            if pip_index_url:\n           \
+          \     pip_args += [\"--index-url\", pip_index_url]\n            for _h in\
+          \ [h for h in pip_trusted_host.split(\",\") if h.strip()]:\n           \
+          \     pip_args += [\"--trusted-host\", _h.strip()]\n            print(\"\
+          installing\", _pkg)\n            subprocess.check_call(pip_args + [_pkg])\n\
+          \n    import json\n    import pandas as pd\n\n    REQUIRED_FEATURES = [\n\
+          \        \"sepal length (cm)\", \"sepal width (cm)\",\n        \"petal length\
+          \ (cm)\", \"petal width (cm)\",\n    ]\n    REQUIRED_TARGET = \"target\"\
+          \n    VALID_LABELS = [\"setosa\", \"versicolor\", \"virginica\"]\n\n   \
+          \ def _normalize(df):\n        df = df.copy()\n        rename = {}\n   \
+          \     has_target = REQUIRED_TARGET in df.columns\n        for col in df.columns:\n\
+          \            if not isinstance(col, str):\n                continue\n  \
+          \          s = col.strip()\n            if s in (\"Sepal-Length\", \"Sepal.Length\"\
+          ):\n                rename[col] = REQUIRED_FEATURES[0]\n            elif\
+          \ s in (\"Petal-Length\", \"Petal.Length\"):\n                rename[col]\
+          \ = REQUIRED_FEATURES[2]\n            elif s in (\"Sepal-Width\", \"Sepal.Width\"\
+          ):\n                rename[col] = REQUIRED_FEATURES[1]\n            elif\
+          \ s in (\"Petal-Width\", \"Petal.Width\"):\n                rename[col]\
+          \ = REQUIRED_FEATURES[3]\n            elif s in (\"species\", \"class\"\
+          , \"variety\", \"label\") and not has_target:\n                rename[col]\
+          \ = REQUIRED_TARGET\n        if rename:\n            print(\"normalizing\
+          \ column aliases:\", rename)\n            df = df.rename(columns=rename)\n\
+          \        if REQUIRED_TARGET in df.columns:\n            drop = [c for c\
+          \ in df.columns\n                    if isinstance(c, str) and c.strip().lower()\n\
+          \                    in (\"species\", \"class\", \"variety\", \"label\"\
+          )\n                    and c != REQUIRED_TARGET]\n            if drop:\n\
+          \                print(\"dropping redundant label column(s):\", drop)\n\
+          \                df = df.drop(columns=drop)\n        return df\n\n    def\
+          \ _encode(df):\n        targets = set(df[REQUIRED_TARGET].dropna().unique().tolist())\n\
+          \        if any(isinstance(t, str) for t in targets):\n            mapping\
+          \ = {n: i for i, n in enumerate(VALID_LABELS)}\n            df = df.copy()\n\
+          \            df[REQUIRED_TARGET] = (df[REQUIRED_TARGET].astype(str)\n  \
+          \                                 .str.strip().str.lower().map(mapping))\n\
+          \            if df[REQUIRED_TARGET].isna().any():\n                raise\
+          \ ValueError(\n                    \"target values could not be mapped to\
+          \ 0/1/2 codes: \"\n                    + str(sorted(set(df.loc[df[REQUIRED_TARGET].isna(),\n\
+          \                                            REQUIRED_TARGET]))[:5]))\n\
+          \            df[REQUIRED_TARGET] = df[REQUIRED_TARGET].astype(int)\n   \
+          \         return df, list(VALID_LABELS)\n        max_code = int(df[REQUIRED_TARGET].max())\n\
+          \        if max_code >= 3:\n            raise ValueError(\n            \
+          \    f\"integer target code {max_code} exceeds the 3-class contract.\")\n\
+          \        return df, VALID_LABELS[:max_code + 1]\n\n    df = pd.read_csv(dataset_csv.path)\n\
+          \    df = _normalize(df)\n    if df.empty:\n        raise ValueError(\"\
+          dataset is empty.\")\n    missing = [c for c in REQUIRED_FEATURES + [REQUIRED_TARGET]\
+          \ if c not in df.columns]\n    if missing:\n        raise ValueError(\n\
+          \            f\"missing required columns {missing}. Found: {list(df.columns)}.\"\
+          )\n    for col in REQUIRED_FEATURES + [REQUIRED_TARGET]:\n        if not\
+          \ pd.api.types.is_numeric_dtype(df[col]):\n            raise ValueError(\n\
+          \                f\"column '{col}' is not numeric (dtype={df[col].dtype}).\"\
+          )\n    df, class_names = _encode(df)\n    dup = int(df.duplicated().sum())\n\
+          \    if dup:\n        print(\"WARNING:\", dup, \"duplicate row(s) present;\
+          \ keeping them.\")\n\n    counts = df[REQUIRED_TARGET].value_counts().sort_index()\n\
+          \    report = {\n        \"n_rows\": int(df.shape[0]),\n        \"n_columns\"\
+          : int(df.shape[1]),\n        \"columns\": [str(c) for c in df.columns],\n\
+          \        \"dtypes\": {str(c): str(t) for c, t in df.dtypes.items()},\n \
+          \       \"total_missing\": int(df.isna().sum().sum()),\n        \"duplicate_rows\"\
+          : dup,\n        \"class_distribution\": {str(k): int(v) for k, v in counts.items()},\n\
+          \        \"n_classes\": int(counts.shape[0]),\n        \"class_names\":\
+          \ class_names,\n        \"validation\": \"PASSED\",\n    }\n    with open(validation_report.path,\
+          \ \"w\", encoding=\"utf-8\") as h:\n        json.dump(report, h, indent=2)\n\
+          \    print(\"dataset OK:\", report[\"n_rows\"], \"rows,\", report[\"n_classes\"\
+          ],\n          \"classes,\", report[\"class_distribution\"])\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 0.5
+          cpuRequest: 0.25
+          memoryLimit: 0.536870912
+          memoryRequest: 0.268435456
+          resourceCpuLimit: 500m
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 512Mi
+          resourceMemoryRequest: 256Mi
+    exec-log-evaluation-to-mlflow:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - log_evaluation_to_mlflow
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef log_evaluation_to_mlflow(\n    evaluation_report: dsl.Input[dsl.Artifact],\n\
+          \    confusion_matrix_json: dsl.Input[dsl.Artifact],\n    classification_report_json:\
+          \ dsl.Input[dsl.Artifact],\n    mlflow_run_id: str,\n    mlflow_evaluation_experiment_name:\
+          \ str = \"iris-kfp-evaluation\",\n    min_accuracy: float = 0.90,\n    pip_index_url:\
+          \ str = \"\",\n    pip_trusted_host: str = \"\",\n) -> NamedTuple(\"Outputs\"\
+          , [(\"mlflow_run_id\", str), (\"mlflow_experiment_id\", str),\n        \
+          \                    (\"evaluation_status\", str), (\"accuracy\", float)]):\n\
+          \    \"\"\"Log evaluation artifacts under a SEPARATE MLflow experiment;\
+          \ enforce the\n    configured minimum accuracy (acceptance gate for registration).\n\
+          \n    The minimal base image ships no mlflow; install at task runtime\n\
+          \    (pip_index_url/pip_trusted_host support customer mirrors).\n    \"\"\
+          \"\n    import importlib\n    import subprocess\n    import sys\n\n    try:\n\
+          \        importlib.import_module(\"mlflow\")\n    except ImportError:\n\
+          \        pip_args = [sys.executable, \"-m\", \"pip\", \"install\", \"--quiet\"\
+          ]\n        if pip_index_url:\n            pip_args += [\"--index-url\",\
+          \ pip_index_url]\n        for _h in [h for h in pip_trusted_host.split(\"\
+          ,\") if h.strip()]:\n            pip_args += [\"--trusted-host\", _h.strip()]\n\
+          \        print(\"installing mlflow[kubernetes]==3.14.0\")\n        subprocess.check_call(pip_args\
+          \ + [\"mlflow[kubernetes]==3.14.0\"])\n\n    import json\n    import os\n\
+          \n    os.environ.setdefault(\"GIT_PYTHON_REFRESH\", \"quiet\")\n    import\
+          \ mlflow\n    from mlflow.tracking import MlflowClient\n\n    # The KFP\
+          \ pipeline server has direct MLflow integration: RHOAI injects\n    # KFP_MLFLOW_CONFIG\
+          \ (JSON: endpoint/authType/workspace/parentRunId/...)\n    # into every\
+          \ task pod - not a plain MLFLOW_TRACKING_URI. Read the real\n    # endpoint\
+          \ from there instead of hardcoding anything.\n    try:\n        _mlflow_cfg\
+          \ = json.loads(os.environ.get(\"KFP_MLFLOW_CONFIG\", \"{}\"))\n    except\
+          \ Exception:\n        _mlflow_cfg = {}\n    if _mlflow_cfg.get(\"endpoint\"\
+          ):\n        os.environ[\"MLFLOW_TRACKING_URI\"] = _mlflow_cfg[\"endpoint\"\
+          ]\n    if not os.environ.get(\"MLFLOW_TRACKING_AUTH\"):\n        os.environ[\"\
+          MLFLOW_TRACKING_AUTH\"] = \"kubernetes-namespaced\"\n    print(\"Tracking\
+          \ URI:\", os.environ.get(\"MLFLOW_TRACKING_URI\", \"<platform-injected>\"\
+          ))\n\n    client = MlflowClient()\n    exp = client.get_experiment_by_name(mlflow_evaluation_experiment_name)\n\
+          \    if exp is None:\n        try:\n            experiment_id = client.create_experiment(mlflow_evaluation_experiment_name)\n\
+          \        except Exception:\n            exp = client.get_experiment_by_name(mlflow_evaluation_experiment_name)\n\
+          \            experiment_id = exp.experiment_id\n    else:\n        experiment_id\
+          \ = exp.experiment_id\n\n    with open(evaluation_report.path, encoding=\"\
+          utf-8\") as h:\n        evaluation = json.load(h)\n    accuracy = float(evaluation.get(\"\
+          accuracy\", 0.0))\n\n    run_name = f\"iris-evaluation-{os.environ.get('KFP_RUN_ID',\
+          \ 'local')}\"\n    run_id = client.create_run(experiment_id, run_name=run_name).info.run_id\n\
+          \    print(\"MLflow evaluation run\", run_id, \"in experiment\", experiment_id)\n\
+          \n    for k, v in {\n        \"training_run_id\": mlflow_run_id,\n     \
+          \   \"test_rows\": evaluation.get(\"n_test_samples\"),\n        \"thresholds\"\
+          : evaluation.get(\"thresholds\"),\n    }.items():\n        if v is not None:\n\
+          \            try:\n                client.log_param(run_id, k, v if isinstance(v,\
+          \ str) else str(v))\n            except Exception as exc:\n            \
+          \    print(\"WARNING: param\", k, \"not logged:\", exc)\n    for k, v in\
+          \ {\n        \"accuracy\": accuracy,\n        \"precision_macro\": evaluation.get(\"\
+          precision_macro\", 0.0),\n        \"recall_macro\": evaluation.get(\"recall_macro\"\
+          , 0.0),\n        \"f1_macro\": evaluation.get(\"f1_macro\", 0.0),\n    \
+          \    \"precision_weighted\": evaluation.get(\"precision_weighted\", 0.0),\n\
+          \        \"recall_weighted\": evaluation.get(\"recall_weighted\", 0.0),\n\
+          \        \"f1_weighted\": evaluation.get(\"f1_weighted\", 0.0),\n    }.items():\n\
+          \        try:\n            client.log_metric(run_id, k, float(v))\n    \
+          \    except Exception as exc:\n            print(\"WARNING: metric\", k,\
+          \ \"not logged:\", exc)\n    for k, v in {\"mlflow.runName\": run_name,\
+          \ \"pipeline_stage\": \"evaluation\",\n                 \"evaluation_status\"\
+          : evaluation.get(\"status\")}.items():\n        try:\n            client.set_tag(run_id,\
+          \ k, str(v))\n        except Exception as exc:\n            print(\"WARNING:\
+          \ tag\", k, \"not set:\", exc)\n    for artifact in (evaluation_report,\
+          \ confusion_matrix_json, classification_report_json):\n        try:\n  \
+          \          client.log_artifact(run_id, artifact.path, \"evaluation\")\n\
+          \        except Exception as exc:\n            print(\"WARNING: artifact\
+          \ not logged:\", exc)\n\n    status = \"FAILED\" if accuracy < float(min_accuracy)\
+          \ else \"PASSED\"\n    try:\n        client.set_tag(run_id, \"acceptance\"\
+          , status)\n    except Exception:\n        pass\n    print(\"evaluation status:\"\
+          , status, \"(accuracy\", str(accuracy) + \")\")\n\n    outputs = NamedTuple(\"\
+          Outputs\", [(\"mlflow_run_id\", str), (\"mlflow_experiment_id\", str),\n\
+          \                                     (\"evaluation_status\", str), (\"\
+          accuracy\", float)])\n    return outputs(run_id, str(experiment_id), status,\
+          \ accuracy)\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 1.0
+          cpuRequest: 0.5
+          memoryLimit: 1.073741824
+          memoryRequest: 0.536870912
+          resourceCpuLimit: '1'
+          resourceCpuRequest: 500m
+          resourceMemoryLimit: 1Gi
+          resourceMemoryRequest: 512Mi
+    exec-log-training-to-mlflow:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - log_training_to_mlflow
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef log_training_to_mlflow(\n    model: dsl.Input[dsl.Model],\n \
+          \   training_metadata: dsl.Input[dsl.Artifact],\n    dataset_source: dsl.Input[dsl.Artifact],\n\
+          \    mlflow_experiment_name: str = \"iris-kfp-training\",\n    pip_index_url:\
+          \ str = \"\",\n    pip_trusted_host: str = \"\",\n) -> NamedTuple(\"Outputs\"\
+          , [(\"mlflow_run_id\", str), (\"mlflow_experiment_id\", str)]):\n    \"\"\
+          \"Create/reuse the MLflow run; log training params, data source, model.\n\
+          \n    Reuses the platform-injected run when present; otherwise creates the\
+          \ run\n    that the rest of the DAG logs into (single source of run identity).\n\
+          \n    The minimal base image ships none of mlflow/scikit-learn/joblib; install\n\
+          \    at task runtime (pip_index_url/pip_trusted_host support customer mirrors).\n\
+          \    \"\"\"\n    import importlib\n    import subprocess\n    import sys\n\
+          \n    for _mod, _pkg in [\n        (\"numpy\", \"numpy==2.3.5\"),\n    \
+          \    (\"pandas\", \"pandas==2.2.3\"),\n        (\"sklearn\", \"scikit-learn==1.8.0\"\
+          ),\n        (\"joblib\", \"joblib==1.5.3\"),\n        (\"mlflow\", \"mlflow[kubernetes]==3.14.0\"\
+          ),\n    ]:\n        try:\n            importlib.import_module(_mod)\n  \
+          \      except ImportError:\n            pip_args = [sys.executable, \"-m\"\
+          , \"pip\", \"install\", \"--quiet\"]\n            if pip_index_url:\n  \
+          \              pip_args += [\"--index-url\", pip_index_url]\n          \
+          \  for _h in [h for h in pip_trusted_host.split(\",\") if h.strip()]:\n\
+          \                pip_args += [\"--trusted-host\", _h.strip()]\n        \
+          \    print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    import json\n    import os\n    import tempfile\n\n \
+          \   os.environ.setdefault(\"GIT_PYTHON_REFRESH\", \"quiet\")\n\n    import\
+          \ joblib\n    import mlflow\n    from mlflow.tracking import MlflowClient\n\
+          \n    # The KFP pipeline server has direct MLflow integration: RHOAI injects\n\
+          \    # KFP_MLFLOW_CONFIG (JSON: endpoint/authType/workspace/parentRunId/...)\n\
+          \    # into every task pod - not a plain MLFLOW_TRACKING_URI. Read the real\n\
+          \    # endpoint from there instead of hardcoding anything.\n    try:\n \
+          \       _mlflow_cfg = json.loads(os.environ.get(\"KFP_MLFLOW_CONFIG\", \"\
+          {}\"))\n    except Exception:\n        _mlflow_cfg = {}\n    if _mlflow_cfg.get(\"\
+          endpoint\"):\n        os.environ[\"MLFLOW_TRACKING_URI\"] = _mlflow_cfg[\"\
+          endpoint\"]\n    if not os.environ.get(\"MLFLOW_TRACKING_AUTH\"):\n    \
+          \    os.environ[\"MLFLOW_TRACKING_AUTH\"] = \"kubernetes-namespaced\"\n\
+          \    print(\"MLflow version:\", mlflow.__version__)\n    print(\"Tracking\
+          \ URI:\", os.environ.get(\"MLFLOW_TRACKING_URI\", \"<not injected>\"))\n\
+          \n    client = MlflowClient()\n    exp = client.get_experiment_by_name(mlflow_experiment_name)\n\
+          \    if exp is None:\n        try:\n            experiment_id = client.create_experiment(mlflow_experiment_name)\n\
+          \        except Exception:\n            exp = client.get_experiment_by_name(mlflow_experiment_name)\n\
+          \            if exp is None:\n                raise\n            experiment_id\
+          \ = exp.experiment_id\n    elif exp.lifecycle_stage == \"deleted\":\n  \
+          \      client.restore_experiment(exp.experiment_id)\n        experiment_id\
+          \ = exp.experiment_id\n    else:\n        experiment_id = exp.experiment_id\n\
+          \n    # KFP run id: RHOAI injects KFP_MLFLOW_CONFIG (JSON) on every task\
+          \ pod;\n    # parentRunId is the KFP pipeline run id. Fall back to plain\
+          \ KFP_RUN_ID,\n    # then \"local\" for bare-metal/unit-test execution.\n\
+          \    kfp_run_id = \"local\"\n    try:\n        import json as _json\n  \
+          \      cfg = _json.loads(os.environ.get(\"KFP_MLFLOW_CONFIG\", \"{}\"))\n\
+          \        kfp_run_id = cfg.get(\"parentRunId\") or os.environ.get(\"KFP_RUN_ID\"\
+          ) or \"local\"\n    except Exception:\n        kfp_run_id = os.environ.get(\"\
+          KFP_RUN_ID\") or \"local\"\n    run_name = f\"iris-training-{kfp_run_id}\"\
+          \n    injected_run = os.environ.get(\"MLFLOW_RUN_ID\")\n    if injected_run:\n\
+          \        try:\n            client.get_run(injected_run)\n            run_id,\
+          \ reused = injected_run, True\n        except Exception:\n            run_id,\
+          \ reused = None, False\n    else:\n        run_id, reused = None, False\n\
+          \    if not run_id:\n        run_id = client.create_run(experiment_id, run_name=run_name).info.run_id\n\
+          \    print(\"MLflow run\", run_id, \"(reused=%s)\" % reused, \"in experiment\"\
+          , experiment_id)\n\n    with open(training_metadata.path, encoding=\"utf-8\"\
+          ) as h:\n        metadata = json.load(h)\n    with open(dataset_source.path,\
+          \ encoding=\"utf-8\") as h:\n        source = json.load(h)\n\n    hyper\
+          \ = metadata.get(\"hyperparameters\", {})\n    params = {\n        \"algorithm\"\
+          : metadata.get(\"algorithm\", \"RandomForestClassifier\"),\n        \"n_estimators\"\
+          : hyper.get(\"n_estimators\"),\n        \"max_depth\": hyper.get(\"max_depth\"\
+          ),\n        \"min_samples_split\": hyper.get(\"min_samples_split\"),\n \
+          \       \"min_samples_leaf\": hyper.get(\"min_samples_leaf\"),\n       \
+          \ \"random_state\": hyper.get(\"random_state\"),\n        \"training_dataset_size\"\
+          : metadata.get(\"training_dataset_size\"),\n        \"n_features\": metadata.get(\"\
+          n_features\"),\n        \"n_classes\": metadata.get(\"n_classes\"),\n  \
+          \      # data provenance\n        \"data_source_type\": source.get(\"source_type\"\
+          , \"s3\"),\n        \"data_source_uri\": source.get(\"s3_uri\", \"\"),\n\
+          \        \"data_source_bucket\": source.get(\"s3_bucket\", \"\"),\n    \
+          \    \"data_source_prefix\": source.get(\"s3_prefix\", \"\"),\n        \"\
+          data_source_key\": source.get(\"s3_key\", \"\"),\n        \"data_source_size_bytes\"\
+          : source.get(\"object_size_bytes\", 0),\n    }\n    for k, v in params.items():\n\
+          \        if v is not None:\n            try:\n                client.log_param(run_id,\
+          \ k, v if isinstance(v, str) else str(v))\n            except Exception\
+          \ as exc:\n                print(\"WARNING: param\", k, \"not logged:\"\
+          , exc)\n\n    for k, v in {\"training_duration_seconds\": metadata.get(\"\
+          training_duration_seconds\", 0.0)}.items():\n        try:\n            client.log_metric(run_id,\
+          \ k, float(v))\n        except Exception as exc:\n            print(\"WARNING:\
+          \ metric\", k, \"not logged:\", exc)\n\n    tags = {\n        \"mlflow.runName\"\
+          : run_name,\n        \"kfp_run_id\": kfp_run_id,\n        \"pipeline_stage\"\
+          : \"training\",\n        \"algorithm\": metadata.get(\"algorithm\", \"RandomForestClassifier\"\
+          ),\n        \"dataset\": \"Iris\",\n        \"framework\": \"scikit-learn\"\
+          ,\n        \"data_source_uri\": source.get(\"s3_uri\", \"\"),\n    }\n \
+          \   for k, v in tags.items():\n        try:\n            client.set_tag(run_id,\
+          \ k, str(v))\n        except Exception as exc:\n            print(\"WARNING:\
+          \ tag\", k, \"not set:\", exc)\n\n    with open(model.path, \"rb\") as h:\n\
+          \        bundle = joblib.load(h)\n    with mlflow.start_run(run_id=run_id):\n\
+          \        mlflow.sklearn.log_model(\n            sk_model=bundle[\"model\"\
+          ],\n            name=\"model\",\n            signature=None,\n         \
+          \   input_example=None,\n            # RandomForest internals are not in\
+          \ skops' default trusted list.\n            skops_trusted_types=[\"sklearn.tree._tree.Tree\"\
+          ],\n        )\n    with tempfile.TemporaryDirectory() as tmpdir:\n     \
+          \   joblib.dump(bundle, os.path.join(tmpdir, \"bundle.joblib\"))\n     \
+          \   client.log_artifacts(run_id, tmpdir, artifact_path=\"trained_model\"\
+          )\n\n    print(\"logged training to MLflow run\", run_id)\n    outputs =\
+          \ NamedTuple(\"Outputs\", [(\"mlflow_run_id\", str), (\"mlflow_experiment_id\"\
+          , str)])\n    return outputs(run_id, str(experiment_id))\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 1.0
+          cpuRequest: 0.5
+          memoryLimit: 1.073741824
+          memoryRequest: 0.536870912
+          resourceCpuLimit: '1'
+          resourceCpuRequest: 500m
+          resourceMemoryLimit: 1Gi
+          resourceMemoryRequest: 512Mi
+    exec-register-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - register_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef register_model(\n    onnx_model: dsl.Input[dsl.Model],\n    evaluation_report:\
+          \ dsl.Input[dsl.Artifact],\n    openvino_validation_report: dsl.Input[dsl.Artifact],\n\
+          \    training_metadata: dsl.Input[dsl.Artifact],\n    mlflow_run_id: str,\n\
+          \    mlflow_experiment_id: str,\n    mlflow_evaluation_run_id: str = \"\"\
+          ,\n    min_accuracy: float = 0.85,\n    registered_model_name: str = \"\
+          iris-randomforest\",\n    model_description: str = \"Iris RandomForest (scikit-learn)\
+          \ with ONNX + OpenVINO validation\",\n    pip_index_url: str = \"\",\n \
+          \   pip_trusted_host: str = \"\",\n) -> NamedTuple(\"Outputs\", [(\"registered_model_name\"\
+          , str), (\"registered_model_version\", str)]):\n    \"\"\"Register the sklearn\
+          \ model version; attach ONNX artifacts; refuse unless\n    evaluation PASSED\
+          \ at the configured accuracy and OpenVINO validation PASSED.\n\n    The\
+          \ minimal base image ships no mlflow; install at task runtime\n    (pip_index_url/pip_trusted_host\
+          \ support customer mirrors).\n    \"\"\"\n    import importlib\n    import\
+          \ subprocess\n    import sys\n\n    try:\n        importlib.import_module(\"\
+          mlflow\")\n    except ImportError:\n        pip_args = [sys.executable,\
+          \ \"-m\", \"pip\", \"install\", \"--quiet\"]\n        if pip_index_url:\n\
+          \            pip_args += [\"--index-url\", pip_index_url]\n        for _h\
+          \ in [h for h in pip_trusted_host.split(\",\") if h.strip()]:\n        \
+          \    pip_args += [\"--trusted-host\", _h.strip()]\n        print(\"installing\
+          \ mlflow[kubernetes]==3.14.0\")\n        subprocess.check_call(pip_args\
+          \ + [\"mlflow[kubernetes]==3.14.0\"])\n\n    import json\n    import os\n\
+          \    import time\n\n    os.environ.setdefault(\"GIT_PYTHON_REFRESH\", \"\
+          quiet\")\n    from mlflow.tracking import MlflowClient\n    from mlflow.exceptions\
+          \ import MlflowException\n\n    # The KFP pipeline server has direct MLflow\
+          \ integration: RHOAI injects\n    # KFP_MLFLOW_CONFIG (JSON: endpoint/authType/workspace/parentRunId/...)\n\
+          \    # into every task pod - not a plain MLFLOW_TRACKING_URI. Read the real\n\
+          \    # endpoint from there instead of hardcoding anything.\n    try:\n \
+          \       _mlflow_cfg = json.loads(os.environ.get(\"KFP_MLFLOW_CONFIG\", \"\
+          {}\"))\n    except Exception:\n        _mlflow_cfg = {}\n    if _mlflow_cfg.get(\"\
+          endpoint\"):\n        os.environ[\"MLFLOW_TRACKING_URI\"] = _mlflow_cfg[\"\
+          endpoint\"]\n    if not os.environ.get(\"MLFLOW_TRACKING_AUTH\"):\n    \
+          \    os.environ[\"MLFLOW_TRACKING_AUTH\"] = \"kubernetes-namespaced\"\n\
+          \    client = MlflowClient()\n\n    with open(evaluation_report.path, encoding=\"\
+          utf-8\") as h:\n        evaluation = json.load(h)\n    with open(openvino_validation_report.path,\
+          \ encoding=\"utf-8\") as h:\n        ov_report = json.load(h)\n    with\
+          \ open(training_metadata.path, encoding=\"utf-8\") as h:\n        metadata\
+          \ = json.load(h)\n\n    # ---- hard gates ---------------------------------------------------------\n\
+          \    if evaluation.get(\"status\") != \"PASSED\":\n        raise RuntimeError(\n\
+          \            f\"refusing to register: evaluation status {evaluation.get('status')!r}.\"\
+          )\n    if float(evaluation.get(\"accuracy\", 0.0)) < float(min_accuracy):\n\
+          \        raise RuntimeError(\n            f\"refusing to register: accuracy\
+          \ {evaluation.get('accuracy')} < \"\n            f\"required {min_accuracy}.\"\
+          )\n    if not ov_report.get(\"passed\"):\n        raise RuntimeError(\n\
+          \            f\"refusing to register: OpenVINO agreement \"\n          \
+          \  f\"{ov_report.get('agreement_pct')}% below threshold.\")\n    if not\
+          \ mlflow_run_id:\n        raise RuntimeError(\"refusing to register: no\
+          \ MLflow run id.\")\n\n    run = client.get_run(mlflow_run_id)\n    source_uri\
+          \ = f\"{run.info.artifact_uri}/model\"\n\n    try:\n        client.create_registered_model(registered_model_name)\n\
+          \        print(\"created registered model\", registered_model_name)\n  \
+          \  except MlflowException:\n        print(\"registered model already exists:\"\
+          , registered_model_name)\n\n    tags = {\n        \"model_type\": metadata.get(\"\
+          algorithm\", \"RandomForestClassifier\"),\n        \"dataset\": \"Iris\"\
+          ,\n        \"framework\": \"scikit-learn\",\n        \"conversion_format\"\
+          : \"ONNX\",\n        \"runtime_validation\": \"OpenVINO\",\n        \"evaluation_status\"\
+          : \"PASSED\",\n        \"openvino_agreement_pct\": str(ov_report.get(\"\
+          agreement_pct\")),\n        \"min_accuracy\": str(min_accuracy),\n     \
+          \   \"source_pipeline\": \"iris-kfp-mlflow\",\n        \"evaluation_run_id\"\
+          : mlflow_evaluation_run_id or \"\",\n    }\n    mv = client.create_model_version(\n\
+          \        name=registered_model_name, source=source_uri, run_id=mlflow_run_id,\n\
+          \        tags=tags, description=model_description)\n    version = str(mv.version)\n\
+          \    deadline = time.monotonic() + 300\n    while time.monotonic() < deadline:\n\
+          \        mv = client.get_model_version(registered_model_name, version)\n\
+          \        if mv.status == \"READY\":\n            break\n        if mv.status\
+          \ == \"FAILED_REGISTRATION\":\n            raise RuntimeError(\n       \
+          \         f\"registration FAILED for {registered_model_name} v{version}.\"\
+          )\n        time.sleep(2)\n    else:\n        raise RuntimeError(f\"registration\
+          \ timed out for {registered_model_name} v{version}.\")\n\n    for artifact\
+          \ in (\"model.onnx\", \"model-ov.onnx\"):\n        local = os.path.join(onnx_model.path,\
+          \ artifact)\n        if os.path.exists(local):\n            client.log_artifact(mlflow_run_id,\
+          \ local, artifact_path=\"onnx\")\n    client.set_model_version_tag(registered_model_name,\
+          \ version, \"onnx_artifact\", \"onnx/model.onnx\")\n    if os.path.exists(os.path.join(onnx_model.path,\
+          \ \"model-ov.onnx\")):\n        client.set_model_version_tag(registered_model_name,\
+          \ version,\n                                     \"onnx_openvino_compatible\"\
+          , \"onnx/model-ov.onnx\")\n\n    print(\"registered\", registered_model_name,\
+          \ \"version\", version, \"(run\", mlflow_run_id + \")\")\n    outputs =\
+          \ NamedTuple(\"Outputs\", [(\"registered_model_name\", str), (\"registered_model_version\"\
+          , str)])\n    return outputs(registered_model_name, version)\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 0.5
+          cpuRequest: 0.25
+          memoryLimit: 0.536870912
+          memoryRequest: 0.268435456
+          resourceCpuLimit: 500m
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 512Mi
+          resourceMemoryRequest: 256Mi
+    exec-split-dataset:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - split_dataset
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef split_dataset(\n    dataset_csv: dsl.Input[dsl.Dataset],\n  \
+          \  train_dataset: dsl.Output[dsl.Dataset],\n    test_dataset: dsl.Output[dsl.Dataset],\n\
+          \    validation_dataset: dsl.Output[dsl.Dataset],\n    split_report: dsl.Output[dsl.Artifact],\n\
+          \    train_share: float = 0.70,\n    validation_share: float = 0.15,\n \
+          \   random_seed: int = 42,\n    pip_index_url: str = \"\",\n    pip_trusted_host:\
+          \ str = \"\",\n):\n    \"\"\"Three-way stratified split: train 70% / test\
+          \ 15% / validation 15%.\n\n    Row fractions are runtime parameters; the\
+          \ remainder after train +\n    validation goes to test.\n\n    The minimal\
+          \ base image ships no pandas/numpy/scikit-learn; install at\n    task runtime\
+          \ (pip_index_url/pip_trusted_host support customer mirrors).\n    \"\"\"\
+          \n    import importlib\n    import subprocess\n    import sys\n\n    for\
+          \ _mod, _pkg in [\n        (\"numpy\", \"numpy==2.3.5\"),\n        (\"pandas\"\
+          , \"pandas==2.2.3\"),\n        (\"sklearn\", \"scikit-learn==1.8.0\"),\n\
+          \    ]:\n        try:\n            importlib.import_module(_mod)\n     \
+          \   except ImportError:\n            pip_args = [sys.executable, \"-m\"\
+          , \"pip\", \"install\", \"--quiet\"]\n            if pip_index_url:\n  \
+          \              pip_args += [\"--index-url\", pip_index_url]\n          \
+          \  for _h in [h for h in pip_trusted_host.split(\",\") if h.strip()]:\n\
+          \                pip_args += [\"--trusted-host\", _h.strip()]\n        \
+          \    print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    import json\n    import pandas as pd\n    from sklearn.model_selection\
+          \ import train_test_split\n\n    REQUIRED_FEATURES = [\n        \"sepal\
+          \ length (cm)\", \"sepal width (cm)\",\n        \"petal length (cm)\", \"\
+          petal width (cm)\",\n    ]\n    REQUIRED_TARGET = \"target\"\n    VALID_LABELS\
+          \ = [\"setosa\", \"versicolor\", \"virginica\"]\n\n    def _encode(df):\n\
+          \        targets = set(df[REQUIRED_TARGET].dropna().unique().tolist())\n\
+          \        if any(isinstance(t, str) for t in targets):\n            mapping\
+          \ = {n: i for i, n in enumerate(VALID_LABELS)}\n            df = df.copy()\n\
+          \            df[REQUIRED_TARGET] = (df[REQUIRED_TARGET].astype(str)\n  \
+          \                                 .str.strip().str.lower().map(mapping))\n\
+          \            df[REQUIRED_TARGET] = df[REQUIRED_TARGET].astype(int)\n   \
+          \         return df, list(VALID_LABELS)\n        return df, VALID_LABELS[:int(df[REQUIRED_TARGET].max())\
+          \ + 1]\n\n    if not 0.0 < train_share < 1.0:\n        raise ValueError(f\"\
+          train_share must be in (0, 1); got {train_share}.\")\n    if not 0.0 < validation_share\
+          \ < 1.0:\n        raise ValueError(f\"validation_share must be in (0, 1);\
+          \ got {validation_share}.\")\n    if train_share + validation_share >= 1.0:\n\
+          \        raise ValueError(\"train_share + validation_share must be < 1.0.\"\
+          )\n\n    df = pd.read_csv(dataset_csv.path)\n    df, class_names = _encode(df)\n\
+          \    X, y = df[REQUIRED_FEATURES], df[REQUIRED_TARGET]\n\n    X_train, X_rest,\
+          \ y_train, y_rest = train_test_split(\n        X, y, test_size=(1.0 - train_share),\
+          \ random_state=random_seed, stratify=y)\n    val_of_rest = validation_share\
+          \ / (1.0 - train_share)\n    X_val, X_test, y_val, y_test = train_test_split(\n\
+          \        X_rest, y_rest, test_size=(1.0 - val_of_rest),\n        random_state=random_seed,\
+          \ stratify=y_rest)\n\n    for frame, out in ((X_train, train_dataset), (X_val,\
+          \ validation_dataset),\n                       (X_test, test_dataset)):\n\
+          \        pass\n    train_df = X_train.copy(); train_df[REQUIRED_TARGET]\
+          \ = y_train.values\n    val_df = X_val.copy(); val_df[REQUIRED_TARGET] =\
+          \ y_val.values\n    test_df = X_test.copy(); test_df[REQUIRED_TARGET] =\
+          \ y_test.values\n    train_df.to_csv(train_dataset.path, index=False)\n\
+          \    val_df.to_csv(validation_dataset.path, index=False)\n    test_df.to_csv(test_dataset.path,\
+          \ index=False)\n\n    def _dist(s):\n        return {str(k): int(v) for\
+          \ k, v in s.value_counts().sort_index().items()}\n\n    report = {\n   \
+          \     \"train_share\": train_share, \"validation_share\": validation_share,\n\
+          \        \"test_share\": round(1.0 - train_share - validation_share, 4),\n\
+          \        \"random_seed\": random_seed, \"stratified\": True,\n        \"\
+          train_rows\": int(train_df.shape[0]),\n        \"validation_rows\": int(val_df.shape[0]),\n\
+          \        \"test_rows\": int(test_df.shape[0]),\n        \"train_class_distribution\"\
+          : _dist(y_train),\n        \"validation_class_distribution\": _dist(y_val),\n\
+          \        \"test_class_distribution\": _dist(y_test),\n        \"class_names\"\
+          : class_names, \"feature_names\": list(X.columns),\n    }\n    with open(split_report.path,\
+          \ \"w\", encoding=\"utf-8\") as h:\n        json.dump(report, h, indent=2)\n\
+          \    print(\"split done:\", report[\"train_rows\"], \"train /\",\n     \
+          \     report[\"validation_rows\"], \"validation /\",\n          report[\"\
+          test_rows\"], \"test (seed\", str(random_seed) + \")\")\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 0.5
+          cpuRequest: 0.25
+          memoryLimit: 0.536870912
+          memoryRequest: 0.268435456
+          resourceCpuLimit: 500m
+          resourceCpuRequest: 250m
+          resourceMemoryLimit: 512Mi
+          resourceMemoryRequest: 256Mi
+    exec-train-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(\n    train_dataset: dsl.Input[dsl.Dataset],\n  \
+          \  model: dsl.Output[dsl.Model],\n    training_metadata: dsl.Output[dsl.Artifact],\n\
+          \    n_estimators: int = 100,\n    max_depth: int = 0,\n    min_samples_split:\
+          \ int = 2,\n    min_samples_leaf: int = 1,\n    random_state: int = 42,\n\
+          \    pip_index_url: str = \"\",\n    pip_trusted_host: str = \"\",\n):\n\
+          \    \"\"\"Train a RandomForestClassifier with runtime hyperparameters.\n\
+          \n    ``max_depth<=0`` maps to ``None`` (unlimited). Emits a joblib bundle\n\
+          \    (model + feature names + class mapping + hyperparameters) and JSON\n\
+          \    training metadata.\n\n    The minimal base image ships no pandas/numpy/scikit-learn/joblib;\
+          \ install\n    at task runtime (pip_index_url/pip_trusted_host support customer\
+          \ mirrors).\n    \"\"\"\n    import importlib\n    import subprocess\n \
+          \   import sys\n\n    for _mod, _pkg in [\n        (\"numpy\", \"numpy==2.3.5\"\
+          ),\n        (\"pandas\", \"pandas==2.2.3\"),\n        (\"sklearn\", \"scikit-learn==1.8.0\"\
+          ),\n        (\"joblib\", \"joblib==1.5.3\"),\n    ]:\n        try:\n   \
+          \         importlib.import_module(_mod)\n        except ImportError:\n \
+          \           pip_args = [sys.executable, \"-m\", \"pip\", \"install\", \"\
+          --quiet\"]\n            if pip_index_url:\n                pip_args += [\"\
+          --index-url\", pip_index_url]\n            for _h in [h for h in pip_trusted_host.split(\"\
+          ,\") if h.strip()]:\n                pip_args += [\"--trusted-host\", _h.strip()]\n\
+          \            print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    import json\n    import time\n\n    import joblib\n \
+          \   import pandas as pd\n    from sklearn.ensemble import RandomForestClassifier\n\
+          \n    REQUIRED_FEATURES = [\n        \"sepal length (cm)\", \"sepal width\
+          \ (cm)\",\n        \"petal length (cm)\", \"petal width (cm)\",\n    ]\n\
+          \    REQUIRED_TARGET = \"target\"\n    VALID_LABELS = [\"setosa\", \"versicolor\"\
+          , \"virginica\"]\n\n    def _encode(df):\n        targets = set(df[REQUIRED_TARGET].dropna().unique().tolist())\n\
+          \        if any(isinstance(t, str) for t in targets):\n            mapping\
+          \ = {n: i for i, n in enumerate(VALID_LABELS)}\n            df = df.copy()\n\
+          \            df[REQUIRED_TARGET] = (df[REQUIRED_TARGET].astype(str)\n  \
+          \                                 .str.strip().str.lower().map(mapping))\n\
+          \            df[REQUIRED_TARGET] = df[REQUIRED_TARGET].astype(int)\n   \
+          \         return df, list(VALID_LABELS)\n        return df, VALID_LABELS[:int(df[REQUIRED_TARGET].max())\
+          \ + 1]\n\n    df = pd.read_csv(train_dataset.path)\n    df, class_names\
+          \ = _encode(df)\n    X, y = df[REQUIRED_FEATURES], df[REQUIRED_TARGET]\n\
+          \n    effective_max_depth = None if max_depth <= 0 else int(max_depth)\n\
+          \    hyperparameters = {\n        \"n_estimators\": int(n_estimators),\n\
+          \        \"max_depth\": effective_max_depth,\n        \"min_samples_split\"\
+          : int(min_samples_split),\n        \"min_samples_leaf\": int(min_samples_leaf),\n\
+          \        \"random_state\": int(random_state),\n    }\n    print(\"training\
+          \ RandomForestClassifier with\", hyperparameters)\n\n    start = time.monotonic()\n\
+          \    clf = RandomForestClassifier(**hyperparameters)\n    clf.fit(X, y.values.ravel())\n\
+          \    duration = time.monotonic() - start\n    print(\"training finished\
+          \ in %.2fs\" % duration)\n\n    joblib.dump({\n        \"model\": clf,\n\
+          \        \"feature_names\": list(X.columns),\n        \"class_names\": class_names,\n\
+          \        \"hyperparameters\": hyperparameters,\n    }, model.path)\n\n \
+          \   metadata = {\n        \"algorithm\": \"RandomForestClassifier\",\n \
+          \       \"hyperparameters\": hyperparameters,\n        \"training_dataset_size\"\
+          : int(X.shape[0]),\n        \"n_features\": int(X.shape[1]),\n        \"\
+          n_classes\": len(class_names),\n        \"class_names\": class_names,\n\
+          \        \"feature_names\": list(X.columns),\n        \"training_duration_seconds\"\
+          : round(duration, 4),\n    }\n    with open(training_metadata.path, \"w\"\
+          , encoding=\"utf-8\") as h:\n        json.dump(metadata, h, indent=2)\n\
+          \    print(\"model saved to\", model.path)\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          cpuLimit: 1.0
+          cpuRequest: 0.5
+          memoryLimit: 1.073741824
+          memoryRequest: 0.536870912
+          resourceCpuLimit: '1'
+          resourceCpuRequest: 500m
+          resourceMemoryLimit: 1Gi
+          resourceMemoryRequest: 512Mi
+pipelineInfo:
+  description: 'Iris RandomForest: S3 data -> training -> MLflow tracking -> evaluation
+    -> ONNX + OpenVINO validation -> MLflow registry'
+  name: iris-kfp-mlflow
+root:
+  dag:
+    tasks:
+      convert-and-validate-onnx:
+        cachingOptions: {}
+        componentRef:
+          name: comp-convert-and-validate-onnx
+        dependentTasks:
+        - log-training-to-mlflow
+        - split-dataset
+        - train-model
+        inputs:
+          artifacts:
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model
+            test_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: test_dataset
+                producerTask: split-dataset
+          parameters:
+            agreement_threshold:
+              componentInputParameter: agreement_threshold
+            mlflow_run_id:
+              taskOutputParameter:
+                outputParameterKey: mlflow_run_id
+                producerTask: log-training-to-mlflow
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+        taskInfo:
+          name: 7. ONNX + OpenVINO Validation
+      download-from-s3:
+        cachingOptions: {}
+        componentRef:
+          name: comp-download-from-s3
+        inputs:
+          parameters:
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+            s3_bucket:
+              componentInputParameter: s3_bucket
+            s3_prefix:
+              componentInputParameter: s3_prefix
+        retryPolicy:
+          backoffDuration: 5s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 3
+        taskInfo:
+          name: 1. Download Dataset (S3)
+      evaluate-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-evaluate-model
+        dependentTasks:
+        - log-training-to-mlflow
+        - split-dataset
+        - train-model
+        inputs:
+          artifacts:
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model
+            test_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: test_dataset
+                producerTask: split-dataset
+          parameters:
+            min_accuracy:
+              componentInputParameter: min_accuracy
+            min_f1_macro:
+              componentInputParameter: min_f1_macro
+            mlflow_run_id:
+              taskOutputParameter:
+                outputParameterKey: mlflow_run_id
+                producerTask: log-training-to-mlflow
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+        taskInfo:
+          name: 6. Evaluate Model (thresholds)
+      inspect-and-validate-dataset:
+        cachingOptions: {}
+        componentRef:
+          name: comp-inspect-and-validate-dataset
+        dependentTasks:
+        - download-from-s3
+        inputs:
+          artifacts:
+            dataset_csv:
+              taskOutputArtifact:
+                outputArtifactKey: dataset_csv
+                producerTask: download-from-s3
+          parameters:
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+        taskInfo:
+          name: 2. Inspect + Validate Dataset
+      log-evaluation-to-mlflow:
+        cachingOptions: {}
+        componentRef:
+          name: comp-log-evaluation-to-mlflow
+        dependentTasks:
+        - evaluate-model
+        - log-training-to-mlflow
+        inputs:
+          artifacts:
+            classification_report_json:
+              taskOutputArtifact:
+                outputArtifactKey: classification_report_json
+                producerTask: evaluate-model
+            confusion_matrix_json:
+              taskOutputArtifact:
+                outputArtifactKey: confusion_matrix_json
+                producerTask: evaluate-model
+            evaluation_report:
+              taskOutputArtifact:
+                outputArtifactKey: evaluation_report
+                producerTask: evaluate-model
+          parameters:
+            min_accuracy:
+              componentInputParameter: min_accuracy
+            mlflow_evaluation_experiment_name:
+              componentInputParameter: mlflow_evaluation_experiment_name
+            mlflow_run_id:
+              taskOutputParameter:
+                outputParameterKey: mlflow_run_id
+                producerTask: log-training-to-mlflow
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+        retryPolicy:
+          backoffDuration: 10s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 2
+        taskInfo:
+          name: 6b. Log Evaluation to MLflow (separate experiment)
+      log-training-to-mlflow:
+        cachingOptions: {}
+        componentRef:
+          name: comp-log-training-to-mlflow
+        dependentTasks:
+        - download-from-s3
+        - train-model
+        inputs:
+          artifacts:
+            dataset_source:
+              taskOutputArtifact:
+                outputArtifactKey: dataset_source
+                producerTask: download-from-s3
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model
+            training_metadata:
+              taskOutputArtifact:
+                outputArtifactKey: training_metadata
+                producerTask: train-model
+          parameters:
+            mlflow_experiment_name:
+              componentInputParameter: mlflow_experiment_name
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+        retryPolicy:
+          backoffDuration: 10s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 2
+        taskInfo:
+          name: 5. Log Training to MLflow
+      register-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-register-model
+        dependentTasks:
+        - convert-and-validate-onnx
+        - evaluate-model
+        - log-evaluation-to-mlflow
+        - log-training-to-mlflow
+        - train-model
+        inputs:
+          artifacts:
+            evaluation_report:
+              taskOutputArtifact:
+                outputArtifactKey: evaluation_report
+                producerTask: evaluate-model
+            onnx_model:
+              taskOutputArtifact:
+                outputArtifactKey: onnx_model
+                producerTask: convert-and-validate-onnx
+            openvino_validation_report:
+              taskOutputArtifact:
+                outputArtifactKey: openvino_validation_report
+                producerTask: convert-and-validate-onnx
+            training_metadata:
+              taskOutputArtifact:
+                outputArtifactKey: training_metadata
+                producerTask: train-model
+          parameters:
+            min_accuracy:
+              componentInputParameter: min_accuracy
+            mlflow_evaluation_run_id:
+              taskOutputParameter:
+                outputParameterKey: mlflow_run_id
+                producerTask: log-evaluation-to-mlflow
+            mlflow_experiment_id:
+              taskOutputParameter:
+                outputParameterKey: mlflow_experiment_id
+                producerTask: log-training-to-mlflow
+            mlflow_run_id:
+              taskOutputParameter:
+                outputParameterKey: mlflow_run_id
+                producerTask: log-training-to-mlflow
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+            registered_model_name:
+              componentInputParameter: registered_model_name
+        retryPolicy:
+          backoffDuration: 15s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 1
+        taskInfo:
+          name: 8. Register Model in MLflow Registry
+      split-dataset:
+        cachingOptions: {}
+        componentRef:
+          name: comp-split-dataset
+        dependentTasks:
+        - download-from-s3
+        inputs:
+          artifacts:
+            dataset_csv:
+              taskOutputArtifact:
+                outputArtifactKey: dataset_csv
+                producerTask: download-from-s3
+          parameters:
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+            random_seed:
+              componentInputParameter: random_seed
+            train_share:
+              componentInputParameter: train_share
+            validation_share:
+              componentInputParameter: validation_share
+        taskInfo:
+          name: 3. Stratified Split (70/15/15)
+      train-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - split-dataset
+        inputs:
+          artifacts:
+            train_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: train_dataset
+                producerTask: split-dataset
+          parameters:
+            max_depth:
+              componentInputParameter: max_depth
+            min_samples_leaf:
+              componentInputParameter: min_samples_leaf
+            min_samples_split:
+              componentInputParameter: min_samples_split
+            n_estimators:
+              componentInputParameter: n_estimators
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+            random_state:
+              componentInputParameter: random_state
+        taskInfo:
+          name: 4. Train RandomForest
+  inputDefinitions:
+    parameters:
+      agreement_threshold:
+        defaultValue: 0.95
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      max_depth:
+        defaultValue: 0.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      min_accuracy:
+        defaultValue: 0.85
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      min_f1_macro:
+        defaultValue: 0.85
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      min_samples_leaf:
+        defaultValue: 1.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      min_samples_split:
+        defaultValue: 2.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      mlflow_evaluation_experiment_name:
+        defaultValue: iris-kfp-evaluation
+        isOptional: true
+        parameterType: STRING
+      mlflow_experiment_name:
+        defaultValue: iris-kfp-training
+        isOptional: true
+        parameterType: STRING
+      n_estimators:
+        defaultValue: 100.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      pip_index_url:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      pip_trusted_host:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      random_seed:
+        defaultValue: 42.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      random_state:
+        defaultValue: 42.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      registered_model_name:
+        defaultValue: iris-randomforest
+        isOptional: true
+        parameterType: STRING
+      s3_bucket:
+        defaultValue: ml-datasets
+        isOptional: true
+        parameterType: STRING
+      s3_prefix:
+        defaultValue: iris/dataset/
+        isOptional: true
+        parameterType: STRING
+      train_share:
+        defaultValue: 0.7
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      validation_share:
+        defaultValue: 0.15
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.17.0

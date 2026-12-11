@@ -1,0 +1,248 @@
+# PIPELINE DEFINITION
+# Name: mlflow-to-pvc-downloader
+# Description: Pull a registered ONNX model from the MLflow Model Registry, validate it, and stage the OVMS model repository on a PVC.
+# Inputs:
+#    model_name: str [Default: 'my-onnx-model']
+#    model_version: str [Default: '3']
+#    onnx_artifact_subpath: str [Default: 'onnx/model-ov.onnx']
+#    pip_index_url: str [Default: '']
+#    pip_trusted_host: str [Default: '']
+#    pvc_name: str [Default: 'onnx-model-storage']
+#    registered_model_name: str [Default: 'iris-randomforest']
+#    version_dir: str [Default: '1']
+components:
+  comp-download-model-to-pvc-component:
+    executorLabel: exec-download-model-to-pvc-component
+    inputDefinitions:
+      parameters:
+        model_name:
+          defaultValue: my-onnx-model
+          isOptional: true
+          parameterType: STRING
+        model_version:
+          parameterType: STRING
+        mount_path:
+          defaultValue: /mnt/models
+          isOptional: true
+          parameterType: STRING
+        onnx_artifact_subpath:
+          parameterType: STRING
+        pip_index_url:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pip_trusted_host:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        registered_model_name:
+          parameterType: STRING
+        version_dir:
+          defaultValue: '1'
+          isOptional: true
+          parameterType: STRING
+deploymentSpec:
+  executors:
+    exec-download-model-to-pvc-component:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - download_model_to_pvc_component
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.17.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef download_model_to_pvc_component(\n    registered_model_name:\
+          \ str,\n    model_version: str,\n    onnx_artifact_subpath: str,\n    model_name:\
+          \ str = \"my-onnx-model\",   # must equal the ISVC name (OVMS --model_name={{.Name}})\n\
+          \    version_dir: str = \"1\",              # OVMS versioned subdirectory\
+          \ (positive int)\n    mount_path: str = \"/mnt/models\",\n    pip_index_url:\
+          \ str = \"\",\n    pip_trusted_host: str = \"\",\n):\n    \"\"\"Download\
+          \ the ONNX model from the MLflow Model Registry and stage the\n    OVMS\
+          \ repository layout on the PVC.\n\n    Source resolution: the registered\
+          \ model version (registered_model_name +\n    model_version) is looked up\
+          \ in the registry; its originating run is\n    fetched and the single ONNX\
+          \ file at ``onnx_artifact_subpath`` (relative to\n    the run's artifact\
+          \ root - e.g. ``onnx/model-ov.onnx``) is downloaded with\n    a single-file\
+          \ artifact call (directory downloads through the managed\n    MLflow artifact\
+          \ proxy fail with 500). The OpenVINO-compatible rewrite\n    (``model-ov.onnx``)\
+          \ is preferred; it was parity-verified against\n    scikit-learn by the\
+          \ training pipeline and is the file OVMS can serve.\n\n    Auth: RHOAI 3.5\
+          \ managed MLflow requires MLFLOW_TRACKING_AUTH=\n    kubernetes-namespaced\
+          \ via mlflow[kubernetes] - set before the first call.\n    The KFP pipeline\
+          \ server has direct MLflow integration: RHOAI injects\n    KFP_MLFLOW_CONFIG\
+          \ (JSON: endpoint/authType/workspace/parentRunId/...)\n    into the task\
+          \ pod - not a plain MLFLOW_TRACKING_URI - so this component\n    reads the\
+          \ real endpoint from there instead of receiving it as a\n    parameter or\
+          \ hardcoding anything.\n\n    The minimal base image ships neither mlflow\
+          \ nor onnx; install at task\n    runtime with exact pins (pip_index_url/pip_trusted_host\
+          \ support customer\n    mirrors).\n    \"\"\"\n    import importlib\n  \
+          \  import json\n    import os\n    import pathlib\n    import subprocess\n\
+          \    import sys\n\n    for _mod, _pkg in [\n        (\"mlflow\", \"mlflow[kubernetes]==3.14.0\"\
+          ),\n        (\"onnx\", \"onnx==1.22.0\"),\n    ]:\n        try:\n      \
+          \      importlib.import_module(_mod)\n        except ImportError:\n    \
+          \        pip_args = [sys.executable, \"-m\", \"pip\", \"install\", \"--quiet\"\
+          ]\n            if pip_index_url:\n                pip_args += [\"--index-url\"\
+          , pip_index_url]\n            for _h in [h for h in pip_trusted_host.split(\"\
+          ,\") if h.strip()]:\n                pip_args += [\"--trusted-host\", _h.strip()]\n\
+          \            print(\"installing\", _pkg)\n            subprocess.check_call(pip_args\
+          \ + [_pkg])\n\n    # RHOAI managed-MLflow auth: SA token + workspace header;\
+          \ must be set\n    # BEFORE the first MLflow client/REST call. The real\
+          \ tracking endpoint\n    # comes from KFP_MLFLOW_CONFIG (JSON), injected\
+          \ per task pod by the KFP\n    # pipeline server's direct MLflow integration\
+          \ - never hardcoded here.\n    try:\n        _mlflow_cfg = json.loads(os.environ.get(\"\
+          KFP_MLFLOW_CONFIG\", \"{}\"))\n    except Exception:\n        _mlflow_cfg\
+          \ = {}\n    if _mlflow_cfg.get(\"endpoint\"):\n        os.environ[\"MLFLOW_TRACKING_URI\"\
+          ] = _mlflow_cfg[\"endpoint\"]\n    os.environ[\"MLFLOW_TRACKING_AUTH\"]\
+          \ = \"kubernetes-namespaced\"\n\n    import mlflow\n    import onnx\n  \
+          \  from mlflow.tracking import MlflowClient\n\n    client = MlflowClient()\n\
+          \    mv = client.get_model_version(registered_model_name, model_version)\n\
+          \    run_id = mv.run_id\n    print(f\"registry: {registered_model_name}\
+          \ v{mv.version} (run {run_id}, status {mv.status})\")\n\n    # 1. Download\
+          \ the single ONNX file from the run's artifact tree.\n    os.makedirs(pathlib.Path(mount_path)\
+          \ / \"_mlflow_artifacts\", exist_ok=True)\n    local_file = pathlib.Path(\n\
+          \        client.download_artifacts(run_id, onnx_artifact_subpath,\n    \
+          \                              str(pathlib.Path(mount_path) / \"_mlflow_artifacts\"\
+          ))\n    )\n    print(f\"downloaded: {local_file} ({local_file.stat().st_size}\
+          \ bytes)\")\n\n    # 2. Validate before staging - fail the task on a broken\
+          \ model.\n    model = onnx.load(str(local_file))\n    onnx.checker.check_model(model,\
+          \ full_check=True)\n    io_summary = \", \".join(\n        f\"{v.name}{[d.dim_value\
+          \ or d.dim_param for d in v.type.tensor_type.shape.dim]}\"\n        for\
+          \ v in model.graph.input\n    )\n    print(f\"ONNX validation passed: {local_file.name}\
+          \ \"\n          f\"({local_file.stat().st_size} bytes, inputs: {io_summary})\"\
+          )\n\n    # 3. Stage the OVMS repository layout: <mount>/<model_name>/<version>/model.onnx\n\
+          \    if not (version_dir.isdigit() and int(version_dir) > 0):\n        raise\
+          \ ValueError(f\"version_dir must be a positive integer, got {version_dir!r}\"\
+          )\n    target_dir = pathlib.Path(mount_path) / model_name / version_dir\n\
+          \    target_dir.mkdir(parents=True, exist_ok=True)\n    target = target_dir\
+          \ / \"model.onnx\"\n    # Weights may live in a sidecar \"<uuid>.data\"\
+          \ file (ONNX external data) that\n    # a plain copy would drop - re-save\
+          \ inline to make the staged file self-contained.\n    onnx.save_model(model,\
+          \ str(target), save_as_external_data=False)\n    onnx.checker.check_model(str(target),\
+          \ full_check=True)\n\n    # 4. Validation report next to the model directory\
+          \ - deployment gate.\n    import datetime\n\n    def dims(v):\n        return\
+          \ [d.dim_value if d.HasField(\"dim_value\") else d.dim_param\n         \
+          \       for d in v.type.tensor_type.shape.dim]\n\n    report = {\n     \
+          \   \"model_file\": str(target),\n        \"registry_model\": registered_model_name,\n\
+          \        \"registry_version\": model_version,\n        \"source_run_id\"\
+          : run_id,\n        \"source_artifact\": onnx_artifact_subpath,\n       \
+          \ \"checks\": [\n            {\"check\": \"onnx-load\", \"passed\": True,\
+          \ \"detail\": \"protobuf parsed\"},\n            {\"check\": \"onnx-checker\"\
+          , \"passed\": True,\n             \"detail\": \"onnx.checker.check_model\
+          \ passed (full check)\"},\n            {\"check\": \"ovms-layout\",\n  \
+          \           \"passed\": True,\n             \"detail\": f\"{target_dir}\
+          \ contains version directory '{version_dir}'\"},\n        ],\n        \"\
+          inputs\": [{\"name\": v.name,\n                    \"dtype\": onnx.TensorProto.DataType.Name(v.type.tensor_type.elem_type),\n\
+          \                    \"shape\": dims(v)} for v in model.graph.input],\n\
+          \        \"outputs\": [{\"name\": v.name,\n                     \"dtype\"\
+          : onnx.TensorProto.DataType.Name(v.type.tensor_type.elem_type),\n      \
+          \               \"shape\": dims(v)} for v in model.graph.output],\n    \
+          \    \"result\": \"PASS\",\n        \"validated_at\": datetime.datetime.now(datetime.timezone.utc).isoformat(),\n\
+          \    }\n    report_path = pathlib.Path(mount_path) / model_name / \"validation-report.json\"\
+          \n    report_path.write_text(json.dumps(report, indent=2))\n\n    print(\"\
+          Staged OVMS model repository:\")\n    print(f\"  {target}  ({target.stat().st_size}\
+          \ bytes)\")\n    print(f\"  validation report: {report_path}\")\n    print(f\"\
+          \  (downloaded original kept under {mount_path}/_mlflow_artifacts)\")\n\n"
+        image: registry.redhat.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9@sha256:d3d4d82d0685feb25ec91cf8928dc5c5859436f44a21cd93b5d2ce7c1869a603
+        resources:
+          memoryLimit: 2.147483648
+          memoryRequest: 1.073741824
+          resourceMemoryLimit: 2Gi
+          resourceMemoryRequest: 1Gi
+pipelineInfo:
+  description: Pull a registered ONNX model from the MLflow Model Registry, validate
+    it, and stage the OVMS model repository on a PVC.
+  name: mlflow-to-pvc-downloader
+root:
+  dag:
+    tasks:
+      download-model-to-pvc-component:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-download-model-to-pvc-component
+        inputs:
+          parameters:
+            model_name:
+              componentInputParameter: model_name
+            model_version:
+              componentInputParameter: model_version
+            mount_path:
+              runtimeValue:
+                constant: /mnt/models
+            onnx_artifact_subpath:
+              componentInputParameter: onnx_artifact_subpath
+            pip_index_url:
+              componentInputParameter: pip_index_url
+            pip_trusted_host:
+              componentInputParameter: pip_trusted_host
+            registered_model_name:
+              componentInputParameter: registered_model_name
+            version_dir:
+              componentInputParameter: version_dir
+        taskInfo:
+          name: download-model-to-pvc-component
+  inputDefinitions:
+    parameters:
+      model_name:
+        defaultValue: my-onnx-model
+        isOptional: true
+        parameterType: STRING
+      model_version:
+        defaultValue: '3'
+        isOptional: true
+        parameterType: STRING
+      onnx_artifact_subpath:
+        defaultValue: onnx/model-ov.onnx
+        isOptional: true
+        parameterType: STRING
+      pip_index_url:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      pip_trusted_host:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      pvc_name:
+        defaultValue: onnx-model-storage
+        isOptional: true
+        parameterType: STRING
+      registered_model_name:
+        defaultValue: iris-randomforest
+        isOptional: true
+        parameterType: STRING
+      version_dir:
+        defaultValue: '1'
+        isOptional: true
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.17.0
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-download-model-to-pvc-component:
+          pvcMount:
+          - componentInputParameter: pvc_name
+            mountPath: /mnt/models
+            pvcNameParameter:
+              componentInputParameter: pvc_name

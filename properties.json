@@ -1,0 +1,50 @@
+{
+  "modelName": "iris-randomforest",
+  "namespace": "ds-sit-feast",
+  "training": {
+    "n_estimators": 100,
+    "max_depth": 0,
+    "min_samples_split": 2,
+    "min_samples_leaf": 1,
+    "random_state": 42,
+    "train_share": 0.7,
+    "validation_share": 0.15,
+    "random_seed": 42,
+    "mlflow_experiment_name": "iris-kfp-training",
+    "mlflow_evaluation_experiment_name": "iris-kfp-evaluation",
+    "registered_model_name": "iris-randomforest",
+    "min_accuracy": 0.85,
+    "min_f1_macro": 0.85,
+    "agreement_threshold": 0.95,
+    "pip_index_url": "",
+    "pip_trusted_host": ""
+  },
+  "deployment": {
+    "model_name": "iris-randomforest",
+    "model_version": "3",
+    "registered_model_name": "iris-randomforest",
+    "onnx_artifact_subpath": "onnx/model-ov.onnx",
+    "pvc_name": "iris-onnx-model",
+    "pvc_size": "2Gi",
+    "storage_class": "gp3-csi",
+    "version_dir": "1",
+    "isvc_name": "iris-onnx-model",
+    "pip_index_url": "",
+    "pip_trusted_host": ""
+  },
+  "sit": {
+    "s3_bucket": "ocp-rkgpw-ds-sit-feast-feast-376129840465",
+    "s3_prefix": "datasets/iris/iris.csv",
+    "s3_role_arn": "arn:aws:iam::376129840465:role/ocp-rkgpw-ds-sit-feast-feast"
+  },
+  "uat": {
+    "s3_bucket": "aor-s3-ua-ds-gdo-loan-demo-1",
+    "s3_prefix": "datasets/iris/iris.csv",
+    "s3_role_arn": "arn:aws:iam::xxxx:role/aor-s3-ua-ds-gdo-loan-demo-1"
+  },
+  "prod": {
+    "s3_bucket": "aor-s3-pa-ds-gdo-loan-demo-1",
+    "s3_prefix": "datasets/iris/iris.csv",
+    "s3_role_arn": "arn:aws:iam::xxxx:role/aor-s3-pa-ds-gdo-loan-demo-1"
+  }
+}

@@ -1,0 +1,12 @@
+# Runtime state written by pipeline.groovy / Jenkinsfile while the workflow
+# executes - not source, regenerated on every run. See pipeline.groovy's
+# phase_train (.last_training_run_id) and resolve_names (.deploy_state.json).
+.last_training_run_id
+.deploy_state.json
+*.tmp
+
+# Jenkins/OS noise that can land in this directory if run interactively
+.DS_Store
+
+pipeline.groovy
+datasets

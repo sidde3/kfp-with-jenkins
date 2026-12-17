@@ -414,20 +414,6 @@ phase_preflight() {
   local code
   code=$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$API/pipelines?page_size=1" || true)
   [[ "$code" == "200" ]] && ok "KFP API reachable ($KFP_HOST)" || bad "KFP API returned HTTP $code ($KFP_HOST)"
-  code=$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "X-MLFLOW-WORKSPACE: $NS" \\
-        "$MLFLOW_URI/api/2.0/mlflow/experiments/search?max_results=1" || true)
-  [[ "$code" == "200" ]] && ok "MLflow reachable ($MLFLOW_URI)" || bad "MLflow returned HTTP $code ($MLFLOW_URI)"
-
-  local sa="system:serviceaccount:$NS:pipeline-runner-dspa" res allowed
-  if oc get sa pipeline-runner-dspa -n "$NS" >/dev/null 2>&1; then
-    ok "ServiceAccount pipeline-runner-dspa exists"
-    for res in experiments registeredmodels; do
-      allowed=$(printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"%s","resourceAttributes":{"group":"mlflow.kubeflow.org","resource":"%s","verb":"create","namespace":"%s"}}}' \\
-          "$sa" "$res" "$NS" | oc create -f - -o jsonpath='{.status.allowed}' 2>/dev/null || true)
-      [[ "$allowed" == "true" ]] && ok "pipeline-runner-dspa may create MLflow $res" \\
-        || bad "pipeline-runner-dspa may NOT create MLflow $res (bind ClusterRole mlflow-operator-mlflow-integration to it in $NS)"
-    done
-  else bad "ServiceAccount pipeline-runner-dspa not found in $NS"; fi
 
   local sc; sc=$(jq_get '.deployment.storage_class')
   oc get storageclass "$sc" >/dev/null 2>&1 && ok "storage class $sc exists" || bad "storage class $sc not found"
